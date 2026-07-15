@@ -18,6 +18,7 @@
 
         public static readonly LogMessage ConnectCanceled = LogMessage.Create(LogType.Message, "Client => connection operation was canceled");
         public static readonly LogMessage ConnectDone = LogMessage.Create(LogType.Message, "Client => connect done!");
+        public static readonly LogMessage HandshakeDone = LogMessage.Create(LogType.Message, "Client => EMI handshake done (peer game version: '{0}'; negotiated capabilities: {1})");
         public static readonly LogMessage ConnectUnsuccessful = LogMessage.Create(LogType.Message, "Client => connect unsuccessful!");
         public static readonly LogMessage ClientDisconnect = LogMessage.Create(LogType.Message, "Client => Client disconnect => message: {0}");
         public static readonly LogMessage AlreadyRunning = LogMessage.Create(LogType.CriticalError, "Client is already running!");
@@ -47,5 +48,7 @@
 
         public static readonly LogMessage RateLimitSoftDrop = LogMessage.Create(LogType.Warning, "Client => RateLimit => soft drop (total drops: {0})");
         public static readonly LogMessage RateLimitKick = LogMessage.Create(LogType.CriticalError, "Client => RateLimit => hard limit exceeded, disconnecting (total drops: {0})");
+
+        public static readonly LogMessage OrderedWindowExceeded = LogMessage.Create(LogType.CriticalError, "Client => Ordered RPC => {0}");
     }
 }

@@ -120,6 +120,27 @@ namespace Test.SyncInterface
         }
     }
 
+    /// <summary>
+    /// Интерфейс для проверки [Ordered]: серверная сторона шлёт клиенту упорядоченно.
+    /// [RCTypeOption(Guaranteed)] обязателен — очерёдность применяется только к guaranteed.
+    /// </summary>
+    public interface IOrderedService
+    {
+        [OnlyClient]
+        [Ordered(5)]
+        [RCTypeOption(RCType.Guaranteed)]
+        void Step(int n);
+    }
+
+    public class OrderedServiceImpl : IOrderedService
+    {
+        public readonly System.Collections.Generic.List<int> Received = new System.Collections.Generic.List<int>();
+        public void Step(int n)
+        {
+            lock (Received) Received.Add(n);
+        }
+    }
+
     public class WithAttributesImpl : IWithAttributes
     {
         public int ClientCallCount = 0;
@@ -382,6 +403,36 @@ namespace Test.SyncInterface
             {
                 await proxy.GetValueAsync(1, cts.Token);
             });
+        }
+
+        [TestMethod("[Ordered]: атрибут упорядочивает вызовы метода через SyncInterface")]
+        [Timeout(20000)]
+        public async Task Ordered_Attribute_PreservesOrder()
+        {
+            using var env = await TestEnv.CreateAsync();
+            // Метод [OnlyClient] => отправляет КЛИЕНТ (client→server), исполняет сервер.
+            // Получатель (серверный клиент) исполняет обработчики строго последовательно,
+            // чтобы порядок старта = порядок seq наблюдался детерминированно.
+            env.ServerClient.Dispatcher = InlineDispatcher.Instance;
+
+            var sync = new SyncInterface<IOrderedService>("OrderedAttr");
+            var impl = new OrderedServiceImpl();
+            // Реализацию регистрирует принимающая сторона — сервер.
+            sync.RegisterClass(env.Server, impl);
+
+            // Прокси-отправитель на клиентской стороне — [Ordered(5)] регистрирует канал на env.Client.
+            var proxy = sync.NewIndicator(env.Client);
+
+            const int count = 200;
+            for (int i = 0; i < count; i++)
+                proxy.Step(i);
+
+            for (int retry = 0; retry < 100 && impl.Received.Count < count; retry++)
+                await Task.Delay(50);
+
+            Assert.AreEqual(count, impl.Received.Count, "должны прийти все вызовы");
+            for (int i = 0; i < count; i++)
+                Assert.AreEqual(i, impl.Received[i], $"нарушен порядок на позиции {i}");
         }
     }
 }

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 namespace EMI
 {
     using EMI.DebugLog;
+    using Handshake;
     using MyException;
     using Network;
     using NGC;
@@ -147,6 +148,49 @@ namespace EMI
         private IRpcDispatcher _dispatcher = ThreadPoolDispatcher.Instance;
 
         /// <summary>
+        /// Версия ИГРЫ этой стороны (приходит извне от приложения), согласуется в EMI-handshake
+        /// отдельно от версии библиотеки. Проверяется согласно <see cref="GameVersionPolicy"/>.
+        /// Устанавливать ДО Start().
+        /// </summary>
+        public string GameVersion { get; set; }
+
+        /// <summary>
+        /// Правило проверки версии игры подключающегося клиента (по умолчанию
+        /// <see cref="Handshake.GameVersionPolicy.Disabled"/> — не проверяется). Устанавливать ДО Start().
+        /// </summary>
+        public GameVersionPolicy GameVersionPolicy { get; set; } = GameVersionPolicy.Disabled;
+
+        /// <summary>
+        /// Пользовательский решатель совместимости версий игры (для <see cref="Handshake.GameVersionPolicy.Custom"/>).
+        /// </summary>
+        public GameVersionValidator GameVersionValidator { get; set; }
+
+        /// <summary>
+        /// Таймаут EMI-handshake для каждого принимаемого клиента. По истечении клиент отклоняется
+        /// с <see cref="HandshakeRejectReason.Timeout"/>. Устанавливать ДО Start().
+        /// </summary>
+        public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+        /// <summary>Возможности, поддерживаемые сервером (для согласования). База — None.</summary>
+        internal EMICapabilities LocalCapabilities => EMICapabilities.None;
+
+        /// <summary>Возможности, обязательные для клиента (иначе отказ). База — None.</summary>
+        internal EMICapabilities RequiredCapabilities => EMICapabilities.None;
+
+        /// <summary>Собирает конфигурацию EMI-handshake из свойств сервера.</summary>
+        internal EMIHandshake.Config BuildHandshakeConfig()
+        {
+            return new EMIHandshake.Config
+            {
+                LocalCapabilities = LocalCapabilities,
+                RequiredCapabilities = RequiredCapabilities,
+                GameVersion = GameVersion,
+                GameVersionPolicy = GameVersionPolicy,
+                GameVersionValidator = GameVersionValidator,
+            };
+        }
+
+        /// <summary>
         /// Создаёт новый сервер
         /// </summary>
         /// <param name="service">интерфейс подключения</param>
@@ -282,7 +326,32 @@ namespace EMI
                     clientToUse = new MiddlewareNetworkClient(LowClient, result.Middlewares);
             }
 
-            client = new Client(clientToUse, RPC, this)
+            // EMI-уровневый handshake: версия протокола + версия игры + возможности.
+            // Выполняется на СЫРОМ/обёрнутом клиенте ДО new Client(...), т.к. ctor сразу
+            // стартует приёмный цикл (RunProcces). Отказ рвёт соединение с причиной.
+            EMICapabilities negotiated;
+            try
+            {
+                using var hsCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                if (HandshakeTimeout > TimeSpan.Zero)
+                    hsCts.CancelAfter(HandshakeTimeout);
+                var hs = await EMIHandshake.PerformServer(
+                    clientToUse, BuildHandshakeConfig(), hsCts.Token).ConfigureAwait(false);
+                negotiated = hs.Negotiated;
+                Logger.Log(Messages.HandshakeDone, hs.PeerGameVersion, hs.Negotiated);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                clientToUse.Disconnect("EMI handshake timeout");
+                throw new EMIHandshakeException(HandshakeRejectReason.Timeout, "EMI handshake timed out");
+            }
+            catch (EMIHandshakeException)
+            {
+                clientToUse.Disconnect("EMI handshake rejected");
+                throw;
+            }
+
+            client = new Client(clientToUse, RPC, this, negotiatedCapabilities: negotiated)
             {
                 MaxPacketAcceptSize = MaxPacketAcceptSize,
                 RandomDrop = RandomDrop,

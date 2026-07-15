@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 namespace EMI
 {
     using DebugLog;
+    using Handshake;
     using MyException;
     using Network;
     using NGC;
@@ -171,6 +172,136 @@ namespace EMI
         public IKeyExchange KeyExchange { get; set; }
 
         /// <summary>
+        /// Версия ИГРЫ этой стороны (приходит извне от приложения), согласуется в EMI-handshake
+        /// отдельно от версии библиотеки. Проверяется согласно <see cref="GameVersionPolicy"/>.
+        /// Устанавливать ДО Connect(). На серверном клиенте берётся из <see cref="EMI.Server"/>.
+        /// </summary>
+        public string GameVersion { get; set; }
+
+        /// <summary>
+        /// Правило проверки версии игры пира (по умолчанию <see cref="Handshake.GameVersionPolicy.Disabled"/>
+        /// — версия игры не проверяется). Устанавливать ДО Connect().
+        /// </summary>
+        public GameVersionPolicy GameVersionPolicy { get; set; } = GameVersionPolicy.Disabled;
+
+        /// <summary>
+        /// Пользовательский решатель совместимости версий игры (для <see cref="Handshake.GameVersionPolicy.Custom"/>).
+        /// </summary>
+        public GameVersionValidator GameVersionValidator { get; set; }
+
+        /// <summary>
+        /// Возможности EMI, согласованные в handshake (пересечение с пиром). Действительно после Connect().
+        /// </summary>
+        public EMICapabilities NegotiatedCapabilities { get; private set; }
+
+        /// <summary>
+        /// Возможности, которые поддерживает эта сторона (для согласования). База — <see cref="EMICapabilities.None"/>;
+        /// бит <see cref="EMICapabilities.OrderedRpc"/> добавляется при включённой очерёдности (информативно).
+        /// </summary>
+        internal EMICapabilities LocalCapabilities =>
+            IsOrderingConfigured ? EMICapabilities.OrderedRpc : EMICapabilities.None;
+
+        /// <summary>
+        /// Возможности, которые ОБЯЗАН поддерживать пир (иначе handshake отклоняется). База — None.
+        /// Очерёдность НЕ делаем required: версия протокола сверяется на равенство, значит пир той же
+        /// версии всегда понимает RPC_Ordered; упорядочивание — свойство отправителя.
+        /// </summary>
+        internal EMICapabilities RequiredCapabilities => EMICapabilities.None;
+
+        /// <summary>
+        /// Глобальный режим очерёдности: если true, ВСЕ guaranteed-вызовы (кроме forwarding/return)
+        /// отправляются упорядоченно по общему каналу 0. Точечную очерёдность для отдельных методов
+        /// задавайте через <see cref="SetOrderedChannel"/>. По умолчанию false — нулевой overhead.
+        /// Устанавливать до отправки вызовов.
+        /// </summary>
+        public bool OrderedGuaranteed { get; set; }
+
+        /// <summary>Канал для глобального режима <see cref="OrderedGuaranteed"/>.</summary>
+        internal const byte GlobalOrderedChannel = 0;
+
+        /// <summary>Метод → канал очерёдности (точечный режим). null пока не задан ни один.</summary>
+        private Dictionary<long, byte> _orderedMethods;
+        /// <summary>Счётчики seq отправителя по каналам (индекс = channel 0..255). Лениво.</summary>
+        private int[] _sendSeq;
+        /// <summary>Reorder-буферы приёма по каналам. Лениво, только для реально используемых каналов.</summary>
+        private ConcurrentDictionary<byte, Ordering.ReorderBuffer> _reorderBuffers;
+
+        /// <summary>Есть ли хоть какая-то настроенная очерёдность (глобальная или точечная).</summary>
+        internal bool IsOrderingConfigured => OrderedGuaranteed || _orderedMethods != null;
+
+        /// <summary>
+        /// Включает строгую очерёдность для конкретного метода (по его ID) на заданном канале.
+        /// Методы одного канала упорядочиваются относительно друг друга; разные каналы независимы.
+        /// Действует на исходящие guaranteed-вызовы этого метода.
+        /// </summary>
+        /// <param name="methodId">ID метода (см. <see cref="Indicators.AIndicator.ID"/>)</param>
+        /// <param name="channel">номер канала очерёдности (0..255)</param>
+        public void SetOrderedChannel(long methodId, byte channel)
+        {
+            var map = _orderedMethods ?? new Dictionary<long, byte>();
+            map[methodId] = channel;
+            _orderedMethods = map;
+        }
+
+        /// <inheritdoc/>
+        internal override bool TryGetOrderedChannel(long methodId, bool guaranteed, out byte channel)
+        {
+            // Точечный режим приоритетнее глобального.
+            var map = _orderedMethods;
+            if (map != null && map.TryGetValue(methodId, out channel))
+                return true;
+            if (OrderedGuaranteed)
+            {
+                channel = GlobalOrderedChannel;
+                return true;
+            }
+            channel = 0;
+            return false;
+        }
+
+        /// <inheritdoc/>
+        internal override short NextOrderedSeq(byte channel)
+        {
+            var arr = _sendSeq;
+            if (arr == null)
+                arr = System.Threading.Interlocked.CompareExchange(ref _sendSeq, new int[256], null) ?? _sendSeq;
+            // Канал начинается с seq 0 (протокольный инвариант — приёмник ждёт 0 без угадывания).
+            // seq монотонно растёт и заворачивается по модулю 2^16 (каст в short — wrap RFC 1982).
+            return (short)(System.Threading.Interlocked.Increment(ref arr[channel]) - 1);
+        }
+
+        /// <summary>
+        /// Маршрутизирует упорядоченный пакет в reorder-буфер его канала (создаётся лениво).
+        /// Владение <paramref name="handle"/> переходит буферу.
+        /// </summary>
+        private void AcceptOrdered(byte channel, short seq, InputStackBuffer.Handle handle)
+        {
+            var buffers = _reorderBuffers;
+            if (buffers == null)
+                buffers = System.Threading.Interlocked.CompareExchange(
+                    ref _reorderBuffers, new ConcurrentDictionary<byte, Ordering.ReorderBuffer>(), null) ?? _reorderBuffers;
+
+            var buffer = buffers.GetOrAdd(channel, ch => new Ordering.ReorderBuffer(
+                ch,
+                // release: упорядоченный пакет уходит в общий RPC-путь (диспетчер исполнит на нужном потоке).
+                h => DispatchRPCRun(false, h, CancellationRun.Token),
+                // overflow/stall: разрыв соединения с причиной.
+                reason =>
+                {
+                    Logger.Log(this, Messages.OrderedWindowExceeded, reason);
+                    MyNetworkClient.Disconnect(reason);
+                }));
+
+            buffer.Accept(seq, handle);
+        }
+
+        /// <summary>
+        /// Таймаут EMI-handshake при Connect()/Accept(). По истечении — отказ с
+        /// <see cref="HandshakeRejectReason.Timeout"/>. Устанавливать ДО Connect().
+        /// </summary>
+        public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+        /// <summary>
         /// Стратегия исполнения входящих RPC-обработчиков (на каком потоке и в каком порядке).
         /// По умолчанию <see cref="ThreadPoolDispatcher"/> (пул потоков, параллельно — как раньше).
         /// Для Unity/движков задайте <see cref="PumpDispatcher"/> или <see cref="SynchronizationContextDispatcher"/>.
@@ -220,7 +351,9 @@ namespace EMI
         /// <param name="rpc"></param>
         /// <param name="server"></param>
         /// <param name="middlewares">Middleware цепочка от сервера (null = без middleware)</param>
-        internal Client(INetworkClient network, RPC rpc, Server server, IPacketMiddleware[] middlewares = null)
+        /// <param name="negotiatedCapabilities">возможности, согласованные в EMI-handshake (пересечение с пиром)</param>
+        internal Client(INetworkClient network, RPC rpc, Server server, IPacketMiddleware[] middlewares = null,
+            EMICapabilities negotiatedCapabilities = EMICapabilities.None)
         {
             Logger = server.Logger;
             _middlewares = middlewares;
@@ -230,6 +363,7 @@ namespace EMI
                 MyNetworkClient = network;
             RPC = rpc;
             Server = server;
+            NegotiatedCapabilities = negotiatedCapabilities; // согласовано в Server.Accept до старта приёма
             _dispatcher = server.Dispatcher; // наследуем стратегию исполнения RPC от сервера
 
             // Инициализация rate limiter из конфигурации сервера
@@ -335,6 +469,31 @@ namespace EMI
                     }
                 }
 
+                // EMI-уровневый handshake: версия протокола + версия игры + возможности.
+                // Безусловный (в т.ч. без middleware) — идёт поверх согласованной цепочки, до RPC.
+                try
+                {
+                    using var hsCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    if (HandshakeTimeout > TimeSpan.Zero)
+                        hsCts.CancelAfter(HandshakeTimeout);
+                    var result = await EMIHandshake.PerformClient(
+                        MyNetworkClient, BuildHandshakeConfig(), hsCts.Token).ConfigureAwait(false);
+                    NegotiatedCapabilities = result.Negotiated;
+                    Logger.Log(this, Messages.HandshakeDone, result.PeerGameVersion, result.Negotiated);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    MyNetworkClient.Disconnect("EMI handshake timeout");
+                    DoCancellationRun();
+                    throw new EMIHandshakeException(HandshakeRejectReason.Timeout, "EMI handshake timed out");
+                }
+                catch (EMIHandshakeException)
+                {
+                    MyNetworkClient.Disconnect("EMI handshake rejected");
+                    DoCancellationRun();
+                    throw;
+                }
+
                 RunProcces();
                 Logger.Log(this, Messages.ConnectDone);
                 return true;
@@ -344,6 +503,21 @@ namespace EMI
                 Logger.Log(this, Messages.ConnectUnsuccessful);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Собирает конфигурацию EMI-handshake из свойств клиента.
+        /// </summary>
+        internal EMIHandshake.Config BuildHandshakeConfig()
+        {
+            return new EMIHandshake.Config
+            {
+                LocalCapabilities = LocalCapabilities,
+                RequiredCapabilities = RequiredCapabilities,
+                GameVersion = GameVersion,
+                GameVersionPolicy = GameVersionPolicy,
+                GameVersionValidator = GameVersionValidator,
+            };
         }
 
         /// <summary>
@@ -407,6 +581,11 @@ namespace EMI
                 {
                     RPCReturn.Clear();
                 }
+                // Освобождаем удержанные упорядоченные пакеты (если были).
+                var buffers = _reorderBuffers;
+                if (buffers != null)
+                    foreach (var b in buffers.Values)
+                        b.Clear();
             }
         }
 
@@ -590,6 +769,16 @@ namespace EMI
                     case PacketType.RPC_Return:
                         {
                             DispatchRPCRun(true, ArrayHandle, token);
+                            handleTransferred = true;
+                        }
+                        break;
+                    case PacketType.RPC_Ordered:
+                        {
+                            // Снимаем упорядочивающую часть заголовка (channel+seq); methodId прочитает
+                            // DispatchRPCRun уже из reorder-буфера. Владение хендлом уходит в буфер.
+                            DPack.DOrderHeader.UnPack(array.Bytes, array.Offset, out var orderChannel, out var seq);
+                            array.Offset += DPack.sizeof_DOrderHeader;
+                            AcceptOrdered(orderChannel, seq, ArrayHandle);
                             handleTransferred = true;
                         }
                         break;
@@ -808,7 +997,8 @@ namespace EMI
         {
             return type == PacketType.RPC_Simple
                 || type == PacketType.RPC_Return
-                || type == PacketType.RPC_Forwarding;
+                || type == PacketType.RPC_Forwarding
+                || type == PacketType.RPC_Ordered;
         }
 
         /// <summary>

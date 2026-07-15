@@ -85,6 +85,17 @@ namespace EMI.Indicators
                     DPack.DRPCReturn.PackUP(sendArray.Bytes, 1, ID, callId);
                     sendArray.Offset += bsize;
                 }
+                else if (guarant && client.TryGetOrderedChannel(ID, true, out byte orderChannel))
+                {
+                    // Упорядоченный guaranteed-вызов: [type][channel:1][seq:2][methodId:8].
+                    // seq берём из per-channel счётчика отправителя; на приёме — reorder-буфер.
+                    packetType = (byte)PacketType.RPC_Ordered;
+                    short seq = client.NextOrderedSeq(orderChannel);
+                    const int bsize = DPack.sizeof_DRPCOrdered + 1;
+                    sendArray = new NGCArray(bsize + dataSize);
+                    DPack.DRPCOrdered.PackUP(sendArray.Bytes, 1, orderChannel, seq, ID);
+                    sendArray.Offset += bsize;
+                }
                 else
                 {
                     const int bsize = DPack.sizeof_DRPC + 1;

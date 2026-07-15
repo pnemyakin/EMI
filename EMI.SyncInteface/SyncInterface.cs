@@ -242,19 +242,46 @@ namespace EMI.SyncInterface
         /// <param name="isServerSide">true = серверная сторона (шлёт вызовы IClientRPC клиенту)</param>
         public T NewIndicator(AClient client, bool isServerSide)
         {
+            T proxy;
             if (isServerSide)
             {
                 var args = new List<object> { client };
                 foreach (var arg in Types.ServerFields)
                     args.Add(arg.Content);
-                return (T)Activator.CreateInstance(Types.Server, args.ToArray(), null);
+                proxy = (T)Activator.CreateInstance(Types.Server, args.ToArray(), null);
             }
             else
             {
                 var args = new List<object> { client };
                 foreach (var arg in Types.ClientFields)
                     args.Add(arg.Content);
-                return (T)Activator.CreateInstance(Types.Client, args.ToArray(), null);
+                proxy = (T)Activator.CreateInstance(Types.Client, args.ToArray(), null);
+            }
+
+            // Регистрируем каналы очерёдности для методов, помеченных [Ordered].
+            // Это исходящая (caller) сторона: методы, которые ЭТОТ прокси будет вызывать удалённо.
+            ApplyOrderedChannels(client, isServerSide ? Types.ServerMethods : Types.ClientMethods);
+            return proxy;
+        }
+
+        /// <summary>
+        /// Прописывает на клиенте каналы очерёдности для методов с атрибутом <see cref="OrderedAttribute"/>.
+        /// Только для <see cref="Client"/> (у HeadlessHandler исполнение синхронно и уже упорядочено).
+        /// </summary>
+        private static void ApplyOrderedChannels(AClient client, List<MarkeredMethod> methods)
+        {
+            if (!(client is Client realClient))
+                return;
+
+            foreach (var mMethod in methods)
+            {
+                var ordered = mMethod.MethodInfo.GetCustomAttribute<OrderedAttribute>();
+                if (ordered == null)
+                    continue;
+
+                // ID индикатора = ключ, по которому send-путь резолвит канал.
+                long id = ((AIndicator)mMethod.Indicator).ID;
+                realClient.SetOrderedChannel(id, ordered.Channel);
             }
         }
 
