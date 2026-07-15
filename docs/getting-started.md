@@ -208,6 +208,46 @@ client.KeyExchange = new PreSharedKeyExchange(psk);
 
 Подробнее о выборе уровня, гарантиях и ограничениях — [docs/security.md](security.md).
 
+## Согласование версий (handshake)
+
+После транспортного соединения EMI выполняет собственное рукопожатие. Версия **библиотеки** проверяется всегда (точное равенство — несовпадение рвёт соединение). Версию **игры** задаёте вы, и правило проверки настраивается:
+
+```csharp
+// Точное совпадение версии игры
+server.GameVersion = "1.4.2";
+server.GameVersionPolicy = GameVersionPolicy.Exact;
+
+client.GameVersion = "1.4.2";   // не совпадёт → EMIHandshakeException на Connect
+```
+
+Кастомное правило (например, разрешить любой тот же major):
+
+```csharp
+server.GameVersionPolicy = GameVersionPolicy.Custom;
+server.GameVersionValidator = (string local, string remote, out string reason) =>
+{
+    reason = null;
+    if (local.Split('.')[0] == remote.Split('.')[0]) return true;
+    reason = $"несовместимая версия: {local} vs {remote}";
+    return false;
+};
+```
+
+При несовместимости `Connect` **бросает** `EMIHandshakeException` с полем `Reason`:
+
+```csharp
+try
+{
+    await client.Connect("127.0.0.1#9000", token);
+}
+catch (EMIHandshakeException ex)
+{
+    Console.WriteLine($"Отказ ({ex.Reason}): {ex.Message}");
+}
+```
+
+По умолчанию (`GameVersionPolicy.Disabled`) версия игры не проверяется.
+
 ## Поток исполнения RPC (Unity и другие движки)
 
 По умолчанию входящие RPC-обработчики выполняются на пуле потоков (`ThreadPoolDispatcher`) —
@@ -260,6 +300,40 @@ void Update() => pump.Pump();      // RPC-обработчики выполня�
 server.Middlewares.Add(new MyCustomMiddleware());
 ```
 
+## Строгая очерёдность RPC
+
+По умолчанию порядок исполнения RPC-обработчиков не гарантируется (даже поверх TCP приёмный
+конвейер распараллеливает обработку). Если для набора вызовов важен строгий порядок, включите
+очерёдность. Работает **только для guaranteed-доставки** (`Guaranteed`), выключена по умолчанию
+и в выключенном состоянии не добавляет ни байта в пакеты и ни такта в горячий путь.
+
+Глобально — все guaranteed-вызовы отправителя идут строго по порядку (общий канал 0):
+
+```csharp
+client.OrderedGuaranteed = true;   // задать до отправки вызовов
+```
+
+Точечно — упорядочить только выбранные методы. Методы одного канала упорядочены друг
+относительно друга; разные каналы независимы (не блокируют друг друга при потере/задержке):
+
+```csharp
+var move = new Indicator.Func<int, float, float>("Move");
+var fire = new Indicator.Func<int>("Fire");
+
+client.SetOrderedChannel(move.ID, channel: 1);
+client.SetOrderedChannel(fire.ID, channel: 1);   // Move и Fire упорядочены между собой
+```
+
+Очерёдность — свойство **отправителя**: получатель всегда восстанавливает порядок через
+reorder-буфер. Гарантируется порядок **старта** обработчиков; для `async`-обработчиков порядок
+их завершения не гарантируется (иначе один медленный вызов блокировал бы канал). Если
+guaranteed-пакет упорядоченного канала теряется надолго (выход за окно ~8192), соединение
+разрывается с явной причиной — молчаливой потери порядка не бывает.
+
+> Строгий порядок наблюдается детерминированно с последовательным диспетчером
+> (`InlineDispatcher`, `PumpDispatcher`, `SynchronizationContextDispatcher`); с
+> `ThreadPoolDispatcher` порядок старта сохраняется, но исполнение обработчиков параллельно.
+
 ## SyncInterface (интерфейсы как RPC-контракт)
 
 Самый удобный способ работы с RPC. Определяете обычный C#-интерфейс, а библиотека генерирует прокси через IL-emit.
@@ -305,6 +379,8 @@ bool ok = await api.AuthenticateAsync("my-token");
 `[OnlyClient]` : метод вызывается только сервером на клиенте.
 
 `[RCTypeOption(RCType.Fast)]` : переопределение типа доставки для конкретного метода.
+
+`[Ordered(channel)]` : строгая очерёдность вызовов метода на заданном канале (только для guaranteed-доставки). Регистрируется на клиенте при создании прокси через `NewIndicator`.
 
 `[AsyncCompile]` : пометка для асинхронной компиляции.
 

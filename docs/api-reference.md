@@ -22,7 +22,11 @@ Server(INetworkService service)
 | `UseCompression` | `bool` | Включить LZ4 сжатие (устанавливать до `Start`) |
 | `KeyExchange` | `IKeyExchange` | Стратегия согласования ключа (лестница уровней, см. [security.md](security.md)). По умолчанию при `UseEncryption=true` — `RsaKeyExchange.CreateServer()` (уровень 2) |
 | `Dispatcher` | `IRpcDispatcher` | Стратегия исполнения RPC-обработчиков (поток/порядок). Наследуется всеми клиентами. По умолчанию `ThreadPoolDispatcher`. Для Unity — `PumpDispatcher` |
-| `Middlewares` | `List<IPacketMiddleware>` | Ручная настройка цепочки middleware (продвинутый режим, handshake не выполняется) |
+| `Middlewares` | `List<IPacketMiddleware>` | Ручная настройка цепочки middleware (продвинутый режим, middleware-handshake не выполняется) |
+| `GameVersion` | `string` | Версия игры сервера (согласуется в handshake отдельно от версии библиотеки). Устанавливать до `Start` |
+| `GameVersionPolicy` | `GameVersionPolicy` | Правило проверки версии игры клиента: `Disabled` (по умолчанию), `Exact`, `Custom` |
+| `GameVersionValidator` | `GameVersionValidator` | Пользовательский решатель совместимости версий (для `GameVersionPolicy.Custom`) |
+| `HandshakeTimeout` | `TimeSpan` | Таймаут EMI-handshake на клиента (по умолчанию 15 секунд) |
 | `ServerClients` | `Client[]` | Массив подключённых клиентов (только DEBUG) |
 
 ### Методы
@@ -72,12 +76,19 @@ Client(INetworkService service)
 | `UseCompression` | `bool` | Сжатие (устанавливать до `Connect`) |
 | `KeyExchange` | `IKeyExchange` | Стратегия обмена ключом; должна соответствовать ступени сервера. null + `UseEncryption` → RSA inline (см. [security.md](security.md)) |
 | `Dispatcher` | `IRpcDispatcher` | Стратегия исполнения RPC-обработчиков (поток/порядок). По умолчанию `ThreadPoolDispatcher`. Для Unity/движков — `PumpDispatcher`/`SynchronizationContextDispatcher` (см. [getting-started](getting-started.md)) |
+| `OrderedGuaranteed` | `bool` | Глобальный режим строгой очерёдности: все guaranteed-вызовы идут упорядоченно по каналу 0. По умолчанию `false` (нулевой overhead). Устанавливать до отправки. См. [очерёдность](#строгая-очерёдность-rpc) |
+| `GameVersion` | `string` | Версия игры этой стороны (согласуется в handshake отдельно от версии библиотеки). Устанавливать до `Connect` |
+| `GameVersionPolicy` | `GameVersionPolicy` | Правило проверки версии игры пира: `Disabled` (по умолчанию), `Exact`, `Custom` |
+| `GameVersionValidator` | `GameVersionValidator` | Пользовательский решатель совместимости версий (для `GameVersionPolicy.Custom`) |
+| `HandshakeTimeout` | `TimeSpan` | Таймаут EMI-handshake (по умолчанию 15 секунд) |
+| `NegotiatedCapabilities` | `EMICapabilities` | Возможности, согласованные с пиром (пересечение). Действительно после `Connect` |
 
 ### Методы
 
 | Метод | Описание |
 |---|---|
-| `Connect(string address, CancellationToken token)` : `Task<bool>` | Подключение к серверу |
+| `Connect(string address, CancellationToken token)` : `Task<bool>` | Подключение к серверу. После транспортного соединения выполняет EMI-handshake (версия библиотеки + версия игры + возможности). При несовместимости **бросает `EMIHandshakeException`** и рвёт соединение |
+| `SetOrderedChannel(long methodId, byte channel)` : `void` | Включить строгую очерёдность для конкретного метода на заданном канале (точечный режим). Методы одного канала упорядочены относительно друг друга; разные каналы независимы |
 | `Disconnect(string reason)` | Отключение с указанием причины |
 
 ### События
@@ -172,6 +183,86 @@ bool ok = await indicator.RCall("token", client, RCType.ReturnWait);
 | `Forwarding` | Да | Нет | Перенаправление через сервер |
 | `FastForwarding` | Нет | Нет | Ненадёжное перенаправление |
 
+## EMI-handshake
+
+После установки транспортного соединения (и middleware-рукопожатия, если оно включено) EMI выполняет **собственное рукопожатие** до начала RPC-трафика. Оно безусловно — работает и без шифрования/сжатия. Согласует три вещи:
+
+1. **Версию протокола библиотеки** — проверка на точное равенство. Межверсионная совместимость не поддерживается: несовпадение → отказ. Инкрементируется при любом изменении формата пакетов на проводе.
+2. **Версию игры** (`GameVersion`) — приходит извне от приложения, проверяется по выбранной `GameVersionPolicy` отдельно от версии библиотеки.
+3. **Возможности** (`EMICapabilities`) — берётся пересечение поддерживаемого обеими сторонами.
+
+Обмен трёхэтапный: `ClientHello` → `ServerHello`/`Reject` → `Accept`/`Reject`. Обе стороны валидируют пира по своей политике. При несовместимости сторона-инициатор отказа рвёт соединение и бросает `EMIHandshakeException` с машиночитаемой причиной.
+
+### GameVersionPolicy
+
+| Значение | Поведение |
+|---|---|
+| `Disabled` | Версия игры не проверяется (по умолчанию). Может не задаваться |
+| `Exact` | Побайтовое равенство версий |
+| `Custom` | Решение принимает делегат `GameVersionValidator` (semver-диапазоны, «minor можно, major нельзя» и т.п.) |
+
+```csharp
+public delegate bool GameVersionValidator(string localVersion, string remoteVersion, out string rejectReason);
+```
+
+Делегат исполняется в потоке handshake до старта RPC — должен быть быстрым. Брошенное им исключение трактуется как отказ (не роняет процесс).
+
+### HandshakeRejectReason
+
+| Значение | Причина |
+|---|---|
+| `LibraryVersionMismatch` | Версия протокола библиотеки не совпала |
+| `GameVersionRejected` | Версия игры отклонена политикой |
+| `RequiredCapabilityMissing` | Пир не поддерживает обязательную возможность |
+| `MalformedHandshake` | Пакет повреждён / не EMI / неожиданного вида |
+| `Timeout` | Истёк `HandshakeTimeout` |
+
+### Пример: проверка версии игры
+
+```csharp
+// Сервер: точное совпадение версии
+server.GameVersion = "1.4.2";
+server.GameVersionPolicy = GameVersionPolicy.Exact;
+
+// Клиент: своя версия
+client.GameVersion = "1.4.2";
+
+// Кастомная политика (например, совпадение major):
+server.GameVersionPolicy = GameVersionPolicy.Custom;
+server.GameVersionValidator = (string local, string remote, out string reason) =>
+{
+    reason = null;
+    if (local.Split('.')[0] == remote.Split('.')[0]) return true;
+    reason = $"major mismatch: {local} vs {remote}";
+    return false;
+};
+```
+
+## Строгая очерёдность RPC
+
+По умолчанию порядок исполнения RPC-обработчиков не гарантируется (зависит от диспетчера и транспорта). Для случаев, где важна очерёдность (последовательность команд, шаги стейт-машины), EMI предоставляет строгую очерёдность **для guaranteed-вызовов**.
+
+Модель — **каналы**: каждое упорядоченное сообщение несёт `channelId` (0..255) и порядковый номер. Порядок соблюдается внутри канала; разные каналы независимы. На приёме буфер переупорядочивания отдаёт вызовы строго по номеру, придерживая пришедшие «вперёд» до заполнения пропуска. Выключено по умолчанию — нулевой overhead на проводе и CPU.
+
+Гарантируется порядок **старта** обработчиков. Для `async`-обработчиков порядок завершения не гарантируется (иначе — блокировка на прикладном коде).
+
+Если упорядоченный пакет не приходит слишком долго (окно ~8192), соединение разрывается с причиной — потерянный guaranteed-пакет и так означает разрыв.
+
+Три способа включения (все opt-in):
+
+```csharp
+// 1. Глобально: все guaranteed-вызовы по каналу 0
+client.OrderedGuaranteed = true;
+
+// 2. Точечно по ID метода
+var indicator = new Indicator.Func<int>("Step");
+client.SetOrderedChannel(indicator.ID, channel: 3);
+
+// 3. Через атрибут SyncInterface (см. ниже [Ordered])
+```
+
+Очерёдность — свойство **отправителя**: он решает, слать ли вызов упорядоченно; приёмник всегда корректно переупорядочит.
+
 ## SyncInterface\<T\>
 
 Пространство имён: `EMI.SyncInterface`
@@ -195,6 +286,7 @@ SyncInterface<T>(string name) where T : class
 | `[OnlyServer]` | Метод вызывается только от сервера к клиенту (server proxy → client handler) |
 | `[OnlyClient]` | Метод вызывается только от клиента к серверу (client proxy → server handler) |
 | `[RCTypeOption(RCType)]` | Переопределение типа доставки |
+| `[Ordered(byte channel)]` | Строгая очерёдность вызовов метода на заданном канале (применяется к guaranteed; регистрирует канал на `Client` при создании прокси) |
 | `[AsyncCompile]` | Пометка для асинхронной компиляции |
 
 ### Поддерживаемые сигнатуры
@@ -374,6 +466,7 @@ rpc.RegisterMethod<RawBuffer>((RawBuffer buffer) =>
 | `ClientViolationRightsException` | Нарушение прав клиента (приводит к отключению) |
 | `RegisterLimitException` | Превышен лимит RPC-регистраций (65536) |
 | `RPCRegisterNameException` | Дублирование имени RPC-метода |
+| `EMIHandshakeException` | EMI-handshake отклонён: несовпадение версии протокола библиотеки, версии игры, отсутствие требуемой возможности у пира или повреждённый handshake. Несёт `Reason` (`HandshakeRejectReason`) и текст. Бросается из `Client.Connect` и `Server.Accept` |
 
 Пространство имён: `EMI.SyncInterface`
 
@@ -450,6 +543,7 @@ client.LocalRPC.RegisterMethod(Handler, indicator);
 | `RPC_Return` | RPC-вызов с запросом результата |
 | `RPC_Returned` | Ответ с результатом RPC |
 | `RPC_Forwarding` | Перенаправляемый вызов |
+| `RPC_Ordered` | Упорядоченный guaranteed-вызов (несёт channel + seq) |
 
 ## Транспортные сервисы
 
