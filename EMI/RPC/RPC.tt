@@ -141,9 +141,8 @@ namespace EMI
         public IRPCRemoveHandle RegisterMethodAsync<<#= typeList #>>(RPCfuncOut<System.Threading.Tasks.Task, <#= typeList #>> method, Indicator.Func<<#= typeList #>> indicator)
         {
             RefFunc<<#= typeList #>> __chain = null;
-            bool __hasRaw = false;
 <#      foreach (var n in fields) { #>
-            if (typeof(T<#= n #>) == typeof(RawBuffer)) { __hasRaw = true; __chain += (<#= string.Join(", ", fields.Select(m => $"ref T{m} t{m}")) #>) => System.Runtime.CompilerServices.Unsafe.As<T<#= n #>, RawBuffer>(ref t<#= n #>).Dispose(); }
+            if (typeof(T<#= n #>) == typeof(RawBuffer)) { __chain += (<#= string.Join(", ", fields.Select(m => $"ref T{m} t{m}")) #>) => System.Runtime.CompilerServices.Unsafe.As<T<#= n #>, RawBuffer>(ref t<#= n #>).Dispose(); }
 <#      } #>
 
             var packager = Packager.Create<<#= typeList #>>();
@@ -179,9 +178,8 @@ namespace EMI
         public IRPCRemoveHandle RegisterMethodAsync<Tout, <#= typeList #>>(RPCfuncOut<System.Threading.Tasks.Task<Tout>, <#= typeList #>> method, Indicator.FuncOut<Tout, <#= typeList #>> indicator)
         {
             RefFunc<<#= typeList #>> __chain = null;
-            bool __hasRaw = false;
 <#      foreach (var n in fields) { #>
-            if (typeof(T<#= n #>) == typeof(RawBuffer)) { __hasRaw = true; __chain += (<#= string.Join(", ", fields.Select(m => $"ref T{m} t{m}")) #>) => System.Runtime.CompilerServices.Unsafe.As<T<#= n #>, RawBuffer>(ref t<#= n #>).Dispose(); }
+            if (typeof(T<#= n #>) == typeof(RawBuffer)) { __chain += (<#= string.Join(", ", fields.Select(m => $"ref T{m} t{m}")) #>) => System.Runtime.CompilerServices.Unsafe.As<T<#= n #>, RawBuffer>(ref t<#= n #>).Dispose(); }
 <#      } #>
 
             var packager = Packager.Create<<#= typeList #>>();
