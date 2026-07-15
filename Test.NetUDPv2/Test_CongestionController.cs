@@ -122,12 +122,19 @@ namespace Test.NetUDPv2
         }
 
         [TestMethod]
-        public void OnPacketLost_DecrementsInFlight()
+        public void OnPacketLost_DoesNotTouchInFlight()
         {
+            // OnPacketLost намеренно НЕ уменьшает InFlight: реальным числом
+            // неподтверждённых пакетов управляет SyncInFlight() из тик-лупа
+            // (= _pendingReliable.Count). Зажатие здесь врало бы о pending → burst.
             var cc = new CongestionController();
             cc.OnPacketSent();
             cc.OnPacketSent();
             cc.OnPacketLost();
+            Assert.AreEqual(2, cc.InFlight);
+
+            // Синхронизация с реальным pending — вот что двигает InFlight.
+            cc.SyncInFlight(1);
             Assert.AreEqual(1, cc.InFlight);
         }
 
@@ -231,19 +238,15 @@ namespace Test.NetUDPv2
             cc.OnPacketLost();
 
             int cwndAfterLoss = cc.Cwnd;
-            Assert.IsFalse(cc.InSlowStart, "Should have exited slow start after loss");
+            // Новое поведение: после потери Cwnd снижается ниже SsThresh → снова slow start
+            // (экспоненциальный рост для быстрого восстановления окна), а НЕ congestion avoidance.
+            Assert.IsTrue(cc.InSlowStart, "Should re-enter slow start after loss (Cwnd < SsThresh)");
 
-            // В congestion avoidance: +1 за CWND ACK-ов
-            int cwnd = cc.Cwnd;
-            for (int i = 0; i < cwnd; i++)
-            {
-                cc.OnPacketSent();
-                cc.OnPacketAcked();
-            }
-
-            // После cwnd ACK-ов cwnd должен увеличиться на 1
+            // В slow start: +1 за каждый ACK.
+            cc.OnPacketSent();
+            cc.OnPacketAcked();
             Assert.AreEqual(cwndAfterLoss + 1, cc.Cwnd,
-                $"Expected linear growth: {cwndAfterLoss} → {cwndAfterLoss + 1}, got {cc.Cwnd}");
+                $"Slow start: +1 per ACK, expected {cwndAfterLoss + 1}, got {cc.Cwnd}");
         }
 
         [TestMethod]
@@ -323,11 +326,16 @@ namespace Test.NetUDPv2
             // Grow in slow start
             for (int i = 0; i < 20; i++) { cc.OnPacketSent(); cc.OnPacketAcked(); }
 
+            int preLossCwnd = cc.Cwnd;
             Thread.Sleep(V2Constants.CongestionDecreaseIntervalMs + 10);
             cc.OnPacketLost();
 
-            Assert.AreEqual(cc.Cwnd, cc.SsThresh,
-                "SsThresh should equal Cwnd after loss");
+            // Новое поведение: SsThresh = pre-loss Cwnd (не ниже InitialCwnd),
+            // а Cwnd снижается до 0.7× → Cwnd < SsThresh (вход в slow start).
+            Assert.AreEqual(Math.Max(preLossCwnd, V2Constants.InitialCwnd), cc.SsThresh,
+                "SsThresh should be set to pre-loss Cwnd (floored at InitialCwnd)");
+            Assert.IsTrue(cc.Cwnd < cc.SsThresh,
+                $"Cwnd ({cc.Cwnd}) should drop below SsThresh ({cc.SsThresh}) after loss");
         }
 
         [TestMethod]

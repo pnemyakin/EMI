@@ -237,17 +237,23 @@ namespace EMI.NetUDPv2
             long total = _deliveredWindow + _lostWindow;
             if (total == 0)
             {
-                DeliveredRate = 1f;
-            }
-            else
-            {
-                float rate = (float)_deliveredWindow / total;
-                DeliveredRate = DeliveredRate * 0.7f + rate * 0.3f;
-                DeliveredRate = Math.Clamp(DeliveredRate, 0f, 1f);
+                // Нет новых событий с прошлого пересчёта — метрику НЕ трогаем
+                // (раньше здесь стоял сброс в 1f, что стирал историю потерь: при
+                // редких потерях окно зануляется целочисленным *3/4 → total==0 →
+                // DeliveredRate вечно 1, сигнал перегрузки не работал).
+                return;
             }
 
-            _deliveredWindow = _deliveredWindow * 3 / 4;
-            _lostWindow = _lostWindow * 3 / 4;
+            float rate = (float)_deliveredWindow / total;
+            DeliveredRate = DeliveredRate * 0.7f + rate * 0.3f;
+            DeliveredRate = Math.Clamp(DeliveredRate, 0f, 1f);
+
+            // Затухание окна на 25%. Раньше было `* 3 / 4`, что целочисленно
+            // зануляло малые значения (1→0), стирая накопленную статистику потерь.
+            // `-= x / 4` для x<4 не меняет x → история сохраняется до реального
+            // притока новых событий (окно ограничено сверху числом ACK/loss за 200мс).
+            _deliveredWindow -= _deliveredWindow / 4;
+            _lostWindow -= _lostWindow / 4;
         }
 
         public void ForceRecalcDeliveredRate()
