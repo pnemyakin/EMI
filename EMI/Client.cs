@@ -117,13 +117,13 @@ namespace EMI
         /// </summary>
         public readonly Logger Logger;
         /// <summary>
-        ///  Возвращает адресс удалённого связанного клиента
-        /// </summary>
-        /// <summary>
         /// Последний известный адрес (сохраняется даже после отключения, чтобы логи были читаемы).
         /// </summary>
         private string _remoteAddressCache = "none";
 
+        /// <summary>
+        /// Возвращает адрес удалённого связанного клиента.
+        /// </summary>
         public string RemoteAddress
         {
             get
