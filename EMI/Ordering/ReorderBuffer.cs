@@ -27,11 +27,7 @@ namespace EMI.Ordering
 
         private readonly Dictionary<short, InputStackBuffer.Handle> _pending = new();
         private readonly object _lock = new();
-        // Протокольный инвариант: отправитель начинает seq каждого канала с 0
-        // (см. Client.NextOrderedSeq). Поэтому первый ожидаемый seq всегда 0 —
-        // угадывать по первому пришедшему пакету НЕЛЬЗЯ: из-за Task.Run-на-пакет
-        // (Client.RunProcessAccept) вызовы Accept идут в произвольном порядке, и
-        // «первый увиденный» может не быть наименьшим.
+        // Каждый канал начинает с seq 0. UDP может доставить первым более поздний пакет.
         private short _expected = 0;
         private bool _broken;
 
@@ -54,7 +50,7 @@ namespace EMI.Ordering
             {
                 if (_broken)
                 {
-                    handle.Dispose();
+                    handle?.Dispose();
                     return;
                 }
 
@@ -63,7 +59,7 @@ namespace EMI.Ordering
                 if (gap < 0)
                 {
                     // Устаревшее/дубликат (уже прошли этот seq) — молча отбрасываем.
-                    handle.Dispose();
+                    handle?.Dispose();
                     return;
                 }
 
@@ -72,7 +68,7 @@ namespace EMI.Ordering
                     // Уехали слишком далеко вперёд: пропущенного пакета нет слишком долго,
                     // либо seq стал неоднозначным. Дальше корректно упорядочить нельзя.
                     _broken = true;
-                    handle.Dispose();
+                    handle?.Dispose();
                     DropPending();
                     _disconnect($"ordered channel {_channel}: window exceeded (expected seq {_expected}, got {seq}) — missing packet or stall");
                     return;
@@ -81,9 +77,8 @@ namespace EMI.Ordering
                 if (gap > 0)
                 {
                     // Пришло вперёд — придержим (перезапись дубля тем же seq не должна течь).
-                    if (_pending.TryGetValue(seq, out var existing))
-                        existing.Dispose();
-                    _pending[seq] = handle;
+                    if (_pending.ContainsKey(seq)) handle?.Dispose();
+                    else _pending[seq] = handle;
                     return;
                 }
 
@@ -104,13 +99,15 @@ namespace EMI.Ordering
         {
             // _release владеет хендлом дальше (диспетчер освободит после Invoke).
             // Исключение здесь не должно оставлять буфер в залоченном/битом состоянии.
-            _release(handle);
+            if (handle == null) return;
+            try { _release(handle); }
+            catch { handle.Dispose(); throw; }
         }
 
         private void DropPending()
         {
             foreach (var kv in _pending)
-                kv.Value.Dispose();
+                kv.Value?.Dispose();
             _pending.Clear();
         }
 

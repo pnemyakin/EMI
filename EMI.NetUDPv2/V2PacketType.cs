@@ -65,5 +65,7 @@ namespace EMI.NetUDPv2
         /// Получатель может послать NACK если обнаружил дыру в последовательности.
         /// </summary>
         Nack = 15,
+        ConnectionChallenge = 16,
+        ConnectionConfirm = 17,
     }
 }

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Channels;
 
 namespace EMI
 {
@@ -40,47 +41,44 @@ namespace EMI
         private CancellationTokenSource CancellationTokenSource;
         private List<Client> Clients;
         /// <summary>
-        /// Логи сервера и клиентов [только для DEBUG билда]
+        /// Журнал сервера и клиентов
         /// </summary>
         public readonly Logger Logger = new Logger();
         private readonly INetworkService Service;
-        private readonly INetworkServer LowServer;
+        private INetworkServer LowServer;
+        private bool _stopping;
+        private Channel<Client> _accepted;
+        /// <summary>Максимальное число одновременно принимаемых клиентов до выдачи из Accept.</summary>
+        public int MaxPendingHandshakes { get; set; } = 128;
+        /// <summary>
+        /// Максимум одновременных незавершённых подключений с одного IP-адреса. Не даёт одной машине
+        /// занять все слоты <see cref="MaxPendingHandshakes"/> молчащими соединениями. 0 = без ограничения.
+        /// </summary>
+        public int MaxPendingHandshakesPerAddress { get; set; } = 4;
+        /// <summary>
+        /// Максимум соединений (подключённых и ещё подключающихся) с одного IP-адреса.
+        /// Учтите NAT: за одним адресом может быть несколько игроков. 0 = без ограничения.
+        /// </summary>
+        public int MaxConnectionsPerAddress { get; set; } = 32;
+        private readonly Dictionary<string, int> _pendingByAddress = new Dictionary<string, int>();
+        private readonly Dictionary<string, int> _connectedByAddress = new Dictionary<string, int>();
+        /// <summary>Таймаут отсутствия входящих пакетов для клиентов сервера.</summary>
+        public TimeSpan PingTimeout { get; set; } = TimeSpan.FromMinutes(1);
 
 
-#if DEBUG
-        private Client[] GetClients()
+        /// <summary>Снимок подключённых клиентов.</summary>
+        public Client[] ServerClients
         {
-            if (Clients == null)
-                return new Client[0];
-            else
-                return Clients.ToArray();
+            get { lock (this) return Clients?.ToArray() ?? Array.Empty<Client>(); }
         }
-#endif
 
-        /// <summary>
-        /// Список клиентов подключеных к серверу
-        /// </summary>
-        public Client[] ServerClients =>
-#if DEBUG
-            GetClients();
-#else
-            throw new NotSupportedException();
-#endif
-        /// <summary>
-        /// Имя сервиса по которому осуществляется низкоуровневый обмен сообщениями
-        /// </summary>
-        public string ServiceName =>
-#if DEBUG
-            Service.ToString();
-#else
-            throw new NotSupportedException();
-#endif
+        /// <summary>Имя сетевого сервиса.</summary>
+        public string ServiceName => Service.ToString();
         /// <summary>
         /// Адресс по которому сервер слушает подключения
         /// </summary>
         public string Address;
 
-#if DEBUG
         /// <summary>
         /// Происходит когда клиент подключился
         /// </summary>
@@ -89,7 +87,6 @@ namespace EMI
         /// Происходит когда клиент отключается
         /// </summary>
         public event Action<Client> OnClientDisconnect;
-#endif
         /// <summary>
         /// Вызывается раз в секунду для проверки пинга
         /// </summary>
@@ -172,7 +169,7 @@ namespace EMI
         public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(15);
 
         /// <summary>Возможности, поддерживаемые сервером (для согласования). База — None.</summary>
-        internal EMICapabilities LocalCapabilities => EMICapabilities.None;
+        internal EMICapabilities LocalCapabilities => EMICapabilities.OrderedRpc;
 
         /// <summary>Возможности, обязательные для клиента (иначе отказ). База — None.</summary>
         internal EMICapabilities RequiredCapabilities => EMICapabilities.None;
@@ -199,7 +196,6 @@ namespace EMI
         {
             ThrowIfBigEndian();
             Service = service;
-            LowServer = Service.GetNewServer();
             Logger.Log(Messages.InitServer, Service);
         }
 
@@ -223,13 +219,12 @@ namespace EMI
         /// <exception cref="AlreadyException">сервер уже запущен</exception>
         public void Start(string address)
         {
-            Address = address;
             lock (this)
             {
-                if (IsRun)
+                if (IsRun || _stopping)
                     throw new AlreadyException();
+                if (MaxPendingHandshakes < 1) throw new ArgumentOutOfRangeException(nameof(MaxPendingHandshakes));
                 PingSend = null;
-                IsRun = true;
                 Clients = new List<Client>();
                 CancellationTokenSource = new CancellationTokenSource();
 
@@ -238,8 +233,17 @@ namespace EMI
                 if (UseEncryption && KeyExchange == null)
                     KeyExchange = Network.RsaKeyExchange.CreateServer();
 
+                LowServer = Service.GetNewServer();
                 LowServer.StartServer(address);
-                PingProcessStart();
+                IsRun = true;
+                Address = address;
+                _accepted = Channel.CreateBounded<Client>(MaxPendingHandshakes);
+                var listener = LowServer;
+                var writer = _accepted.Writer;
+                var token = CancellationTokenSource.Token;
+                int limit = MaxPendingHandshakes;
+                _ = Task.Run(() => AcceptLoop(listener, writer, limit, token));
+                PingProcessStart(token);
             }
             Logger.Log(Messages.ServerStarted);
         }
@@ -250,33 +254,46 @@ namespace EMI
         /// <exception cref="AlreadyException">Сервер уже остановлен</exception>
         public void Stop()
         {
+            Client[] clients;
+            INetworkServer listener;
+            CancellationTokenSource cancel;
             lock (this)
             {
-                if (!IsRun)
-                    throw new AlreadyException();
+                if (!IsRun) throw new AlreadyException();
+                _stopping = true;
                 IsRun = false;
-                CancellationTokenSource.Cancel();
-                lock (Clients)
+                cancel = CancellationTokenSource;
+                _accepted.Writer.TryComplete();
+                clients = Clients.ToArray();
+                Clients = null;
+                listener = LowServer;
+            }
+            try
+            {
+                cancel.Cancel();
+                try { listener.StopServer(); }
+                finally
                 {
-                    for (int i = 0; i < Clients.Count; i++)
+                    foreach (var client in clients)
                     {
-                        try { Clients[i].Disconnect("Server is closed"); } catch { }
+                        try { client.Disconnect("Server is closed"); }
+                        catch (Exception e) { Logger.LogWarning(e.Message); }
                     }
                 }
             }
+            finally { lock (this) _stopping = false; }
             Logger.Log(Messages.ServerStopped);
         }
 
-        private void PingProcessStart()
+        private void PingProcessStart(CancellationToken token)
         {
             Task.Factory.StartNew(async () =>
             {
                 Logger.Log(Messages.ServerPingStarted);
-                var token = CancellationTokenSource.Token;
                 while (!token.IsCancellationRequested)
                 {
                     await Task.Delay(PingPollingInterval).ConfigureAwait(false);
-                    PingSend?.Invoke();
+                    if (!token.IsCancellationRequested) PingSend?.Invoke();
                 }
                 Logger.Log(Messages.ServerPingStopped);
             }, TaskCreationOptions.LongRunning);
@@ -289,28 +306,111 @@ namespace EMI
         /// <exception cref="Exception">Сервер не был запущен</exception>
         public async Task<Client> Accept()
         {
-            CancellationToken token;
+            ChannelReader<Client> reader;
             lock (this)
             {
-                if (!IsRun)
-                {
-                    throw new Exception("Server is not running!");
-                }
-                token = CancellationTokenSource.Token;
+                if (!IsRun) throw new InvalidOperationException("Server is not running");
+                reader = _accepted.Reader;
             }
-            var LowClient = await LowServer.AcceptClient(token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            Client client = null;
+            while (await reader.WaitToReadAsync().ConfigureAwait(false))
+                if (reader.TryRead(out var client) && client.IsConnect) return client;
+            return null;
+        }
 
+        private async Task AcceptLoop(INetworkServer listener, ChannelWriter<Client> writer, int limit, CancellationToken token)
+        {
+            var slots = new SemaphoreSlim(limit);
+            try
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    await slots.WaitAsync(token).ConfigureAwait(false);
+                    var raw = await listener.AcceptClient(token).ConfigureAwait(false);
+                    if (raw == null)
+                    {
+                        slots.Release();
+                        if (!token.IsCancellationRequested) await Task.Delay(25, token).ConfigureAwait(false);
+                        continue;
+                    }
+                    string host = HostOf(raw.GetRemoteClientAddress());
+                    if (!TryReservePending(host))
+                    {
+                        slots.Release();
+                        try { raw.Disconnect("Too many connections from address"); } catch { }
+                        Logger.LogWarning($"Connection from {host} rejected: per-address limit");
+                        continue;
+                    }
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                            if (HandshakeTimeout > TimeSpan.Zero) deadline.CancelAfter(HandshakeTimeout);
+                            var peer = await HandshakeClient(raw, host, deadline.Token).ConfigureAwait(false);
+                            await writer.WriteAsync(peer, token).ConfigureAwait(false);
+                        }
+                        catch (Exception e)
+                        {
+                            raw.Disconnect("Connection setup failed");
+                            if (!token.IsCancellationRequested) Logger.LogWarning(e.Message);
+                        }
+                        finally
+                        {
+                            ReleaseAddress(_pendingByAddress, host);
+                            slots.Release();
+                        }
+                    });
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception e) { writer.TryComplete(e); }
+            finally { writer.TryComplete(); }
+        }
+
+        /// <summary>IP-часть адреса вида "ip#port".</summary>
+        private static string HostOf(string address)
+        {
+            if (string.IsNullOrEmpty(address)) return "none";
+            int sep = address.LastIndexOf('#');
+            return sep > 0 ? address.Substring(0, sep) : address;
+        }
+
+        private bool TryReservePending(string host)
+        {
+            lock (_pendingByAddress)
+            {
+                _pendingByAddress.TryGetValue(host, out int pending);
+                int connected;
+                lock (_connectedByAddress) _connectedByAddress.TryGetValue(host, out connected);
+                if (MaxPendingHandshakesPerAddress > 0 && pending >= MaxPendingHandshakesPerAddress) return false;
+                if (MaxConnectionsPerAddress > 0 && pending + connected >= MaxConnectionsPerAddress) return false;
+                _pendingByAddress[host] = pending + 1;
+                return true;
+            }
+        }
+
+        private static void ReleaseAddress(Dictionary<string, int> counters, string host)
+        {
+            lock (counters)
+            {
+                if (!counters.TryGetValue(host, out int count)) return;
+                if (count <= 1) counters.Remove(host);
+                else counters[host] = count - 1;
+            }
+        }
+
+        private async Task<Client> HandshakeClient(INetworkClient LowClient, string host, CancellationToken token)
+        {
             // Подготовка middleware для серверного клиента.
             // ВАЖНО: каждый клиент получает СВОИ экземпляры middleware (AesGcm имеет stateful nonce).
             INetworkClient clientToUse = LowClient;
+            if (LowClient is IReceiveSizeLimit limited) limited.MaxPacketSize = MaxPacketAcceptSize;
 
             if (Middlewares != null && Middlewares.Length > 0)
             {
                 // Продвинутый режим: middleware заданы вручную, ключ пользователь координирует сам.
-                // Обмен ключами (handshake v3) не выполняется — прямая обёртка.
-                clientToUse = new MiddlewareNetworkClient(LowClient, Middlewares);
+                // Для шаблонов AES согласуются отдельные ключи сессии.
+                clientToUse = await MiddlewareNetworkClient.FromManualChain(LowClient, Middlewares, true, token).ConfigureAwait(false);
             }
             else if (UseCompression || (KeyExchange != null && KeyExchange.ProducesKey))
             {
@@ -319,63 +419,50 @@ namespace EMI
                     LowClient, UseCompression, KeyExchange, token).ConfigureAwait(false);
                 if (result.Error != null)
                 {
-                    LowClient.Disconnect(result.Error);
                     throw new InvalidOperationException(result.Error);
                 }
                 if (result.Middlewares != null && result.Middlewares.Length > 0)
-                    clientToUse = new MiddlewareNetworkClient(LowClient, result.Middlewares);
+                    clientToUse = MiddlewareNetworkClient.FromHandshake(LowClient, result.Middlewares);
             }
 
             // EMI-уровневый handshake: версия протокола + версия игры + возможности.
             // Выполняется на СЫРОМ/обёрнутом клиенте ДО new Client(...), т.к. ctor сразу
             // стартует приёмный цикл (RunProcces). Отказ рвёт соединение с причиной.
-            EMICapabilities negotiated;
-            try
+            var hs = await EMIHandshake.PerformServer(clientToUse, BuildHandshakeConfig(), token).ConfigureAwait(false);
+            Logger.Log(Messages.HandshakeDone, hs.PeerGameVersion, hs.Negotiated);
+            Client client;
+            lock (this)
             {
-                using var hsCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-                if (HandshakeTimeout > TimeSpan.Zero)
-                    hsCts.CancelAfter(HandshakeTimeout);
-                var hs = await EMIHandshake.PerformServer(
-                    clientToUse, BuildHandshakeConfig(), hsCts.Token).ConfigureAwait(false);
-                negotiated = hs.Negotiated;
-                Logger.Log(Messages.HandshakeDone, hs.PeerGameVersion, hs.Negotiated);
-            }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested)
-            {
-                clientToUse.Disconnect("EMI handshake timeout");
-                throw new EMIHandshakeException(HandshakeRejectReason.Timeout, "EMI handshake timed out");
-            }
-            catch (EMIHandshakeException)
-            {
-                clientToUse.Disconnect("EMI handshake rejected");
-                throw;
-            }
-
-            client = new Client(clientToUse, RPC, this, negotiatedCapabilities: negotiated)
-            {
-                MaxPacketAcceptSize = MaxPacketAcceptSize,
-                RandomDrop = RandomDrop,
-            };
-
-            var list = Clients;
-            lock (list)
-            {
-                list.Add(client);
-#if DEBUG
-                OnClientConnect?.Invoke(client);
-#endif
-            }
-
-            client.Disconnected += (_) =>
-            {
-                lock (list)
+                token.ThrowIfCancellationRequested();
+                if (!IsRun || CancellationTokenSource.IsCancellationRequested) throw new OperationCanceledException();
+                client = new Client(clientToUse, RPC, this, negotiatedCapabilities: hs.Negotiated);
+                var list = Clients;
+                // Счётчик адреса увеличиваем до подписки: отписка в Disconnected всегда парная.
+                lock (_connectedByAddress)
                 {
-                    list.Remove(client);
-#if DEBUG
-                    OnClientDisconnect?.Invoke(client);
-#endif
+                    _connectedByAddress.TryGetValue(host, out int connected);
+                    _connectedByAddress[host] = connected + 1;
                 }
-            };
+                int released = 0;
+                void ReleaseOnce()
+                {
+                    if (Interlocked.Exchange(ref released, 1) == 0) ReleaseAddress(_connectedByAddress, host);
+                }
+                client.Disconnected += _ =>
+                {
+                    bool removed;
+                    lock (this) removed = list.Remove(client);
+                    ReleaseOnce();
+                    if (removed) OnClientDisconnect?.Invoke(client);
+                };
+                if (!client.IsConnect)
+                {
+                    ReleaseOnce();
+                    throw new InvalidOperationException("Client disconnected during setup");
+                }
+                list.Add(client);
+            }
+            OnClientConnect?.Invoke(client);
             return client;
         }
     }

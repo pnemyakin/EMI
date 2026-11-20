@@ -67,6 +67,32 @@ namespace Test.NetUDPv2
 
         #endregion
 
+        [TestMethod]
+        [Timeout(15000)]
+        public async Task EmiSession_EncryptedFragmentedReturn_SurvivesRestart()
+        {
+            var service = new NetUDPv2Service();
+            var server = new EMI.Server(service) { UseEncryption = true };
+            var client = new EMI.Client(service) { UseEncryption = true };
+            var echo = new EMI.Indicators.Indicator.FuncOut<string, string>("UdpEcho");
+            server.RPC.RegisterMethod<string, string>(value => value, echo);
+            string address = GetAddress();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            for (int i = 0; i < 2; i++)
+            {
+                server.Start(address);
+                try
+                {
+                    Assert.IsTrue(await client.Connect(address, deadline.Token));
+                    var peer = await server.Accept().WaitAsync(deadline.Token);
+                    Assert.IsTrue(peer.IsConnect);
+                    string value = new string('x', 8192 + i);
+                    Assert.AreEqual(value, await echo.RCall(value, client, EMI.RCType.ReturnWait, deadline.Token));
+                }
+                finally { client.Disconnect(); server.Stop(); }
+            }
+        }
+
         #region Connection Tests
 
         [TestMethod]

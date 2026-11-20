@@ -38,7 +38,8 @@ namespace EMI.NGC
         public unsafe void UnPack(ref StackReader reader, out RawBuffer destination)
         {
             int len = reader.ReadLength();
-            if (len <= 0)
+            reader.ValidateCount(len);
+            if (len == 0)
             {
                 destination = new RawBuffer(0);
             }

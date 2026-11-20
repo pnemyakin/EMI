@@ -35,14 +35,14 @@ namespace EMI.Network
         /// <inheritdoc/>
         public INGCArray ProcessOutgoing(INGCArray input)
         {
-            int inputLen = input.Length;
+            int inputLen = input.Length - input.Offset;
 
             if (inputLen < MinSizeToCompress)
             {
                 // Too small to compress — wrap with flag byte only
                 var output = new NGCArray(HEADER_SIZE_RAW + inputLen);
                 output.Bytes[0] = FLAG_RAW;
-                Buffer.BlockCopy(input.Bytes, 0, output.Bytes, HEADER_SIZE_RAW, inputLen);
+                Buffer.BlockCopy(input.Bytes, input.Offset, output.Bytes, HEADER_SIZE_RAW, inputLen);
                 return output;
             }
 
@@ -51,7 +51,7 @@ namespace EMI.Network
             var tempOutput = new NGCArray(HEADER_SIZE_COMPRESSED + maxCompressedSize);
 
             int compressedSize = LZ4Codec.Encode(
-                input.Bytes, 0, inputLen,
+                input.Bytes, input.Offset, inputLen,
                 tempOutput.Bytes, HEADER_SIZE_COMPRESSED, maxCompressedSize);
 
             if (compressedSize <= 0 || compressedSize >= inputLen)
@@ -60,7 +60,7 @@ namespace EMI.Network
                 tempOutput.Dispose();
                 var rawOutput = new NGCArray(HEADER_SIZE_RAW + inputLen);
                 rawOutput.Bytes[0] = FLAG_RAW;
-                Buffer.BlockCopy(input.Bytes, 0, rawOutput.Bytes, HEADER_SIZE_RAW, inputLen);
+                Buffer.BlockCopy(input.Bytes, input.Offset, rawOutput.Bytes, HEADER_SIZE_RAW, inputLen);
                 return rawOutput;
             }
 
@@ -90,7 +90,9 @@ namespace EMI.Network
         }
 
         /// <inheritdoc/>
-        public INGCArray ProcessIncoming(INGCArray input)
+        public INGCArray ProcessIncoming(INGCArray input) => ProcessIncoming(input, 64 * 1024 * 1024);
+
+        internal INGCArray ProcessIncoming(INGCArray input, int maxSize)
         {
             int inputLen = input.Length - input.Offset;
 
@@ -103,6 +105,7 @@ namespace EMI.Network
             {
                 // Raw packet — strip flag byte
                 int dataLen = inputLen - HEADER_SIZE_RAW;
+                if (dataLen > maxSize) throw new InvalidOperationException("LZ4 packet too large");
                 var output = new NGCArray(dataLen);
                 Buffer.BlockCopy(input.Bytes, input.Offset + HEADER_SIZE_RAW, output.Bytes, 0, dataLen);
                 return output;
@@ -114,7 +117,7 @@ namespace EMI.Network
                     throw new InvalidOperationException("LZ4Middleware: compressed packet too short");
 
                 int originalSize = ReadInt32LE(input.Bytes, input.Offset + 1);
-                if (originalSize <= 0 || originalSize > 1024 * 1024 * 100) // 100 MB sanity check
+                if (originalSize <= 0 || originalSize > maxSize || originalSize > 255L * (inputLen - HEADER_SIZE_COMPRESSED))
                     throw new InvalidOperationException($"LZ4Middleware: invalid original size {originalSize}");
 
                 var output = new NGCArray(originalSize);
@@ -338,8 +341,9 @@ namespace EMI.Network
                     int s;
                     do
                     {
-                        if (iP >= iEnd) return oP - outputOffset;
+                        if (iP >= iEnd) return -1;
                         s = input[iP++];
+                        if (s > oEnd - oP - litLength) return -1;
                         litLength += s;
                     }
                     while (s == 255);
@@ -348,8 +352,8 @@ namespace EMI.Network
                 // Copy literals
                 if (litLength > 0)
                 {
-                    if (iP + litLength > iEnd || oP + litLength > oEnd)
-                        return oP - outputOffset;
+                    if (litLength > iEnd - iP || litLength > oEnd - oP)
+                        return -1;
                     Buffer.BlockCopy(input, iP, output, oP, litLength);
                     iP += litLength;
                     oP += litLength;
@@ -358,13 +362,13 @@ namespace EMI.Network
                 if (iP >= iEnd) break; // Input consumed after last literal block
 
                 // Decode offset
-                if (iP + 2 > iEnd) return oP - outputOffset;
+                if (iP + 2 > iEnd) return -1;
                 int offset = input[iP] | (input[iP + 1] << 8);
                 iP += 2;
-                if (offset == 0) return oP - outputOffset; // bad offset
+                if (offset == 0) return -1; // bad offset
 
                 int matchPos = oP - offset;
-                if (matchPos < outputOffset) return oP - outputOffset; // bad offset
+                if (matchPos < outputOffset) return -1; // bad offset
 
                 // Match length
                 int matchLength = token & ML_MASK;
@@ -373,8 +377,9 @@ namespace EMI.Network
                     int s;
                     do
                     {
-                        if (iP >= iEnd) return oP - outputOffset;
+                        if (iP >= iEnd) return -1;
                         s = input[iP++];
+                        if (s > oEnd - oP - MINMATCH - matchLength) return -1;
                         matchLength += s;
                     }
                     while (s == 255);
@@ -382,7 +387,7 @@ namespace EMI.Network
                 matchLength += MINMATCH;
 
                 // Copy match
-                if (oP + matchLength > oEnd) return oP - outputOffset;
+                if (matchLength > oEnd - oP) return -1;
 
                 // Can't use BlockCopy for overlapping regions
                 for (int i = 0; i < matchLength; i++)

@@ -49,9 +49,8 @@ namespace EMI
             {
                 return RegisterMethodHelp(indicator, (INGCArray array) =>
                 {
-                    packager.UnPack(array.Bytes, array.Offset, <#= unpackOutParams #>);
-                    try { method(<#= methodCallParams #>); }
-                    catch (Exception e) { LogRPCException(indicator, e); }
+                    packager.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), <#= unpackOutParams #>);
+                    method(<#= methodCallParams #>);
                     return new ValueTask<IRPCReturn>((IRPCReturn)null);
                 });
             }
@@ -59,9 +58,8 @@ namespace EMI
             {
                 return RegisterMethodHelp(indicator, (INGCArray array) =>
                 {
-                    packager.UnPack(array.Bytes, array.Offset, <#= unpackOutParams #>);
+                    packager.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), <#= unpackOutParams #>);
                     try { method(<#= methodCallParams #>); }
-                    catch (Exception e) { LogRPCException(indicator, e); }
                     finally { __chain?.Invoke(<#= chainInvokeParams #>); }
                     return new ValueTask<IRPCReturn>((IRPCReturn)null);
                 });
@@ -93,31 +91,27 @@ namespace EMI
 <#      } #>
 
             var packager = Packager.Create<<#= typeList #>>();
-            var @out = RPCReturn<Tout>.Create();
 
             if (!__hasRaw)
             {
                 return RegisterMethodHelp(indicator, (INGCArray array) =>
                 {
-                    packager.UnPack(array.Bytes, array.Offset, <#= unpackOutParams #>);
-                    Tout data;
-                    try { data = method(<#= methodCallParams #>); }
-                    catch (Exception e) { data = default; LogRPCException(indicator, e); }
-                    @out.Set(data);
-                    return new ValueTask<IRPCReturn>(@out);
+                    packager.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), <#= unpackOutParams #>);
+                    var value = method(<#= methodCallParams #>);
+                    return new ValueTask<IRPCReturn>(RPCReturn<Tout>.From(value));
                 });
             }
             else
             {
                 return RegisterMethodHelp(indicator, (INGCArray array) =>
                 {
-                    packager.UnPack(array.Bytes, array.Offset, <#= unpackOutParams #>);
-                    Tout data;
-                    try { data = method(<#= methodCallParams #>); }
-                    catch (Exception e) { data = default; LogRPCException(indicator, e); }
+                    packager.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), <#= unpackOutParams #>);
+                    try
+                    {
+                        var value = method(<#= methodCallParams #>);
+                        return new ValueTask<IRPCReturn>(RPCReturn<Tout>.From(value, true));
+                    }
                     finally { __chain?.Invoke(<#= chainInvokeParams #>); }
-                    @out.Set(data);
-                    return new ValueTask<IRPCReturn>(@out);
                 });
             }
         }
@@ -149,9 +143,8 @@ namespace EMI
 
             return RegisterMethodHelp(indicator, async (INGCArray array) =>
             {
-                packager.UnPack(array.Bytes, array.Offset, <#= unpackOutParams #>);
+                packager.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), <#= unpackOutParams #>);
                 try { await method(<#= methodCallParams #>).ConfigureAwait(true); }
-                catch (Exception e) { LogRPCException(indicator, e); }
 <#      if (i > 0) { #>
                 finally { __chain?.Invoke(<#= chainInvokeParams #>); }
 <#      } #>
@@ -186,14 +179,13 @@ namespace EMI
 
             return RegisterMethodHelp(indicator, async (INGCArray array) =>
             {
-                packager.UnPack(array.Bytes, array.Offset, <#= unpackOutParams #>);
-                Tout data;
-                try { data = await method(<#= methodCallParams #>).ConfigureAwait(true); }
-                catch (Exception e) { data = default; LogRPCException(indicator, e); }
+                packager.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), <#= unpackOutParams #>);
+                try
+                {
+                    var value = await method(<#= methodCallParams #>).ConfigureAwait(true);
+                    return RPCReturn<Tout>.From(value, __chain != null);
+                }
                 finally { __chain?.Invoke(<#= chainInvokeParams #>); }
-                var @out = RPCReturn<Tout>.Create();
-                @out.Set(data);
-                return (IRPCReturn)@out;
             });
         }
 

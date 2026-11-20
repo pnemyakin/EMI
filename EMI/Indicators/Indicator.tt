@@ -12,6 +12,7 @@
 // </auto-generated>
 #pragma warning disable CS1591 // Missing XML comment for publicly visible type or member
 #pragma warning disable CS0618 // Obsolete member
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using SmartPackager;
@@ -140,7 +141,7 @@ namespace EMI.Indicators
 <#      } #>
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;

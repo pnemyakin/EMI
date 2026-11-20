@@ -25,7 +25,7 @@ namespace EMI.Network.NetTCPV3
         private const int MaxOneSendSize = 1023;
         private bool IsServerSide => Server != null;
         public int SendByteSpeed { get; private set; } = 0;
-        public float DeliveredRate { get; private set; } = 0;
+        public float DeliveredRate { get; private set; } = 1;
         public RandomDropType RandomDrop { get; set; } = RandomDropType.NoGuaranteed;
 
         private readonly byte[] AcceptHeaderBuffer = new byte[MessageHeader.SizeOf];
@@ -43,6 +43,7 @@ namespace EMI.Network.NetTCPV3
         private uint SegmentPacketID = 0;
         private readonly Dictionary<uint, INGCArray> SegmentPacketsBuffer = new Dictionary<uint, INGCArray>();
 
+        private long _segmentBytes;
         private SemaphoreSlim SemaphoreRead;
         private SemaphoreSlim SemaphoreWrite;
 
@@ -54,6 +55,7 @@ namespace EMI.Network.NetTCPV3
         /// Сколько байт в настоящий момент отправляются
         /// </summary>
         private int SendingBytesCount = 0;
+        private const float MinSendBacklogBytes = 64 * 1024;
 
         /// <summary>
         /// Инициализация серверного клиента
@@ -68,7 +70,7 @@ namespace EMI.Network.NetTCPV3
                 NetworkStream = TcpClient.GetStream();
                 Server = server;
                 Init();
-                Disconnected += NetBaseTCPClient_Disconnected;
+
                 IsConnect = true;
 
                 _ = Task.Factory.StartNew(DeliveredRateProcessor, TaskCreationOptions.LongRunning);
@@ -78,13 +80,12 @@ namespace EMI.Network.NetTCPV3
         /// <summary>
         /// Инициализация клинта
         /// </summary>
-        public NetTCPV3Client()
-        {
-            Disconnected += NetBaseTCPClient_Disconnected;
-        }
+        public NetTCPV3Client() { }
 
         private void Init()
         {
+            DeliveredRate = 1;
+            SendingBytesCount = 0;
             SemaphoreRead = new SemaphoreSlim(1, 1);
             SemaphoreWrite = new SemaphoreSlim(1, 1);
             TcpClient.NoDelay = true;
@@ -103,7 +104,7 @@ namespace EMI.Network.NetTCPV3
         /// <returns></returns>
         private bool RNDSend()
         {
-            return Rnd.NextDouble() - (1.0000001 - DeliveredRate) >= 0;
+            lock (RateLock) return Rnd.NextDouble() < DeliveredRate;
         }
 
         private async Task DeliveredRateProcessor()
@@ -122,13 +123,14 @@ namespace EMI.Network.NetTCPV3
                         TMPSendSpeed = 0;
                     }
 
-                    float count = (SendingBytesCount - SendByteSpeed / 5f) / 1000f;
-                    if (count < 0)
-                        count = 0;
-
-                    float rate = 1 - count;
-                    if (rate < 0)
-                        rate = 0;
+                    // Допустимый хвост неотправленного — ~200 мс пропускной способности, но не меньше 64 КБ:
+                    // в начале соединения скорость ещё не измерена (0), и любой пакет «в полёте»
+                    // раньше считался перегрузкой — Fast-вызовы терялись даже на localhost.
+                    // Отбрасывание растёт линейно и доходит до 100% при двойном превышении.
+                    float allowance = Math.Max(SendByteSpeed / 5f, MinSendBacklogBytes);
+                    float rate = 1 - (SendingBytesCount - allowance) / allowance;
+                    if (rate > 1) rate = 1;
+                    if (rate < 0) rate = 0;
 
                     if (rate < DeliveredRate)
                         DeliveredRate = rate;
@@ -154,18 +156,6 @@ namespace EMI.Network.NetTCPV3
             }
         }
 
-        private void NetBaseTCPClient_Disconnected(string error)
-        {
-            SemaphoreRead.Dispose();
-            SemaphoreWrite.Dispose();
-
-            if (!IsServerSide)
-            {
-                SemaphoreRead = new SemaphoreSlim(1, 1);
-                SemaphoreWrite = new SemaphoreSlim(1, 1);
-            }
-        }
-
         private async Task AcceptLow(byte[] buffer, int count, CancellationToken token, int offset = 0)
         {
             while (count > 0)
@@ -180,54 +170,37 @@ namespace EMI.Network.NetTCPV3
 
         public void Disconnect(string user_error)
         {
-            if (IsConnect)
+            lock (this)
             {
+                if (!IsConnect) return;
                 IsConnect = false;
+            }
+            var socket = TcpClient;
+            var reader = SemaphoreRead;
+            _ = CloseConnection();
 
+            async Task CloseConnection()
+            {
                 try
                 {
-                    foreach (var spb in SegmentPacketsBuffer.Values)
-                    {
-                        try
-                        {
-                            spb.Dispose();
-                        }
-                        catch { }
-                    }
+                    using var timeout = new CancellationTokenSource(1000);
+                    await SendLow(new EasyArray(System.Text.Encoding.UTF8.GetBytes(user_error ?? "")),
+                        PacketHeader.Error, timeout.Token).ConfigureAwait(false);
                 }
                 catch { }
-
-                if (IsServerSide)
+                finally
                 {
-                    lock (Server.TCPClients)
-                        Server.TCPClients.Remove(this);
-                }
-                // Отправляем причину разрыва, затем уведомляем подписчиков и закрываем сокет.
-                // Disconnected?.Invoke перенесён ВНУТРЬ Task.Run чтобы гарантировать:
-                // SendLow использует ещё живые семафоры, и только потом они уничтожаются в NetBaseTCPClient_Disconnected.
-                _ = Task.Run(async () =>
-                {
+                    socket.Close();
+                    await reader.WaitAsync().ConfigureAwait(false);
                     try
                     {
-                        await SendLow(new EasyArray(
-                            System.Text.Encoding.Default.GetBytes(user_error)),
-                            PacketHeader.Error, new CancellationTokenSource(1000).Token);
-                        await Task.Delay(1500);
+                        foreach (var packet in SegmentPacketsBuffer.Values) packet.Dispose();
+                        SegmentPacketsBuffer.Clear();
+                        _segmentBytes = 0;
                     }
-                    catch
-                    {
-                        // Отправка ошибки не удалась — соединение уже мертво, это ожидаемо
-                    }
-                    finally
-                    {
-                        Disconnected?.Invoke(user_error);
-                        try
-                        {
-                            TcpClient.Close();
-                        }
-                        catch { }
-                    }
-                });
+                    finally { reader.Release(); }
+                    Disconnected?.Invoke(user_error);
+                }
             }
         }
 
@@ -300,7 +273,7 @@ namespace EMI.Network.NetTCPV3
 
         private async Task SendLow(INGCArray array, PacketHeader flags, CancellationToken token)
         {
-            if (array.Length < MaxOneSendSize)
+            if (array.Length <= MaxOneSendSize)
             {
                 await SemaphoreWrite.WaitAsync(token).ConfigureAwait(false);
                 try
@@ -356,12 +329,12 @@ namespace EMI.Network.NetTCPV3
                         SemaphoreWrite.Release();
                     }
 
-                    for (array.Offset = MaxOneSendSize; array.Offset < array.Length; array.Offset += MaxOneSendSize)
+                    for (int offset = MaxOneSendSize; offset < array.Length; offset += MaxOneSendSize)
                     {
                         await SemaphoreWrite.WaitAsync(token).ConfigureAwait(false);
                         try
                         {
-                            int size = Math.Min(array.Length - array.Offset, MaxOneSendSize);
+                            int size = Math.Min(array.Length - offset, MaxOneSendSize);
                             var header = new MessageHeader((ushort)size, PacketHeader.SegmentPacketElement);
                             header.WriteToBuffer(SendHeaderBuffer);
                             UpdateRate(size);
@@ -372,7 +345,7 @@ namespace EMI.Network.NetTCPV3
                             await NetworkStream.WriteAsync(SendHeaderBuffer, 0, SendHeaderBuffer.Length, token).ConfigureAwait(false);
                             await NetworkStream.WriteAsync(SendSPElementBuffer, 0, SendSPElementBuffer.Length, token).ConfigureAwait(false);
 
-                            await NetworkStream.WriteAsync(array.Bytes, array.Offset, size, token).ConfigureAwait(false);
+                            await NetworkStream.WriteAsync(array.Bytes, offset, size, token).ConfigureAwait(false);
                         }
                         finally
                         {
@@ -391,10 +364,9 @@ namespace EMI.Network.NetTCPV3
         {
             await SemaphoreWrite.WaitAsync(token).ConfigureAwait(false);
 
-            if (token.IsCancellationRequested)
-                return;
             try
             {
+                token.ThrowIfCancellationRequested();
                 header.Size = (ushort)header.GetSize();
                 header.Flags |= PacketHeader.PacketDone;
 
@@ -434,7 +406,7 @@ namespace EMI.Network.NetTCPV3
                 {
                     while(DeliveredRate < 0.99 && !RNDSend())
                     {
-                        await Task.Delay(50).ConfigureAwait(false);
+                        await Task.Delay(50, token).ConfigureAwait(false);
                     }
 
                     await SendLow(array, PacketHeader.None, token).ConfigureAwait(false);
@@ -459,6 +431,7 @@ namespace EMI.Network.NetTCPV3
                     int size = (int)header.GetSize();
                     PacketHeader flags = header.Flags;
 
+                    if (size > max_size && !flags.HasFlag(PacketHeader.PacketDone)) throw new InvalidOperationException("TCP packet too large");
                     if(!flags.HasFlag(PacketHeader.PacketDone))
                     {
                         _ = SendLowDone(header, token);
@@ -471,18 +444,26 @@ namespace EMI.Network.NetTCPV3
                             return INGCArrayUtils.EmptyArray;
 
                         var spheader = MessageSegmentHeader.FromBytes(AcceptSPHeaderBuffer);
-                        if(spheader.Size > max_size)
+                        if (size <= 0 || spheader.Size < size || spheader.Size > max_size - _segmentBytes ||
+                            SegmentPacketsBuffer.Count >= 64 || SegmentPacketsBuffer.ContainsKey(spheader.ID))
                         {
                             throw new ClientViolationRightsException($"The allowed buffer ({size} > {max_size}) for reading an incoming packet has been exceeded!");
                         }
                         SegmentPacketsBuffer.Add(spheader.ID, new NGCArray(spheader.Size));
+                        _segmentBytes += spheader.Size;
 
                         try
                         {
                             var buf = SegmentPacketsBuffer[spheader.ID];
                             await AcceptLow(buf.Bytes, size, token).ConfigureAwait(false);
                             buf.Offset += size;
-                            SegmentPacketsBuffer[spheader.ID] = buf;
+                            if (buf.Offset == buf.Length)
+                            {
+                                SegmentPacketsBuffer.Remove(spheader.ID);
+                                _segmentBytes -= buf.Length;
+                                buf.Offset = 0;
+                                return buf;
+                            }
 
                             if (token.IsCancellationRequested)
                                 return INGCArrayUtils.EmptyArray;
@@ -505,6 +486,7 @@ namespace EMI.Network.NetTCPV3
                         {
                             var buf = SegmentPacketsBuffer[spelement.ID];
 
+                            if (size <= 0 || size > buf.Length - buf.Offset) throw new InvalidOperationException("Invalid TCP segment length");
                             await AcceptLow(buf.Bytes, size, token, buf.Offset).ConfigureAwait(false);
                             buf.Offset += size;
                             SegmentPacketsBuffer[spelement.ID] = buf;
@@ -516,6 +498,7 @@ namespace EMI.Network.NetTCPV3
                             {
                                 buf.Offset = 0;
                                 SegmentPacketsBuffer.Remove(spelement.ID);
+                                _segmentBytes -= buf.Length;
                                 return buf;
                             }
                         }
@@ -548,7 +531,6 @@ namespace EMI.Network.NetTCPV3
                         }
                         catch (Exception e)
                         {
-                            array.Dispose();
                             Disconnect(e.Message);
                             return INGCArrayUtils.EmptyArray;
                         }

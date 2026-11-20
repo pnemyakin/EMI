@@ -97,6 +97,7 @@ namespace Test.SyncInterface
 
     public class WithCancellationImpl : IWithCancellation
     {
+        public Task? WaitBeforeReturn;
         public int LastId = 0;
         public string LastData = "";
         public int SyncValue = 0;
@@ -104,7 +105,7 @@ namespace Test.SyncInterface
         public async Task<int> GetValueAsync(int id, CancellationToken ct)
         {
             LastId = id;
-            await Task.Delay(10, ct);
+            await (WaitBeforeReturn ?? Task.Delay(10, ct));
             return id * 10;
         }
 
@@ -394,15 +395,17 @@ namespace Test.SyncInterface
             using var env = await TestEnv.CreateAsync();
 
             var sync = new SyncInterface<IWithCancellation>("CTCancel");
-            // Не регистрируем реализацию на сервере — RPC зависнет, но токен должен отменить
-
+            var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            sync.RegisterClass(env.Server, new WithCancellationImpl { WaitBeforeReturn = gate.Task });
             var proxy = sync.NewIndicator(env.Client);
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-            var ex = await Assert.ThrowsExceptionAsync<OperationCanceledException>(async () =>
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+            try
             {
                 await proxy.GetValueAsync(1, cts.Token);
-            });
+                Assert.Fail("Expected the pending call to cancel");
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+            finally { gate.TrySetResult(true); }
         }
 
         [TestMethod("[Ordered]: атрибут упорядочивает вызовы метода через SyncInterface")]

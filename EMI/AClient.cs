@@ -1,4 +1,5 @@
-﻿using System.Collections.Concurrent;
+using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,6 +13,28 @@ namespace EMI
     /// </summary>
     public abstract class AClient
     {
+        /// <summary>Предельное время отправки RPC и ожидания ответа.</summary>
+        public System.TimeSpan ReturnTimeout { get; set; } = System.TimeSpan.FromSeconds(30);
+
+        internal static INGCArray FailureResponse(int callId)
+        {
+            var packet = new EasyArray(1 + DPack.sizeof_DRPCReturned);
+            packet.Bytes[0] = (byte)PacketType.RPC_Failed;
+            DPack.DRPCReturned.PackUP(packet.Bytes, 1, callId);
+            return packet;
+        }
+
+        internal void CompleteReturn(INGCArray array, bool failed)
+        {
+            var payload = array.Bytes.AsSpan(array.Offset, array.Length - array.Offset);
+            DPack.DRPCReturned.UnPack(payload, out int callId);
+            if (!RPCReturn.TryRemove(callId, out var handle)) return;
+            if (!failed)
+                handle.ResultData = new EasyArray(payload.Slice(DPack.sizeof_DRPCReturned).ToArray());
+            handle.Failed = failed;
+            handle.Semaphore.Release();
+        }
+
         internal ConcurrentDictionary<int, RCWaitHandle> RPCReturn { get; set; }
         /// <summary>
         /// Массив запросов на ожидание ответа (возврат значения)

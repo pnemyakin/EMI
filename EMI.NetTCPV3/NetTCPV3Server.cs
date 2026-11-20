@@ -1,5 +1,4 @@
-﻿using System.Collections.Generic;
-using System.Threading.Tasks;
+﻿using System.Threading.Tasks;
 using System.Net.Sockets;
 using System.Threading;
 using EMI.MyException;
@@ -10,7 +9,6 @@ namespace EMI.Network.NetTCPV3
     {
 
         private TcpListener TcpListener;
-        internal List<NetTCPV3Client> TCPClients = new List<NetTCPV3Client>(10);
 
         public async Task<INetworkClient> AcceptClient(CancellationToken token)
         {
@@ -31,8 +29,10 @@ namespace EMI.Network.NetTCPV3
             {
                 if (TcpListener != null)
                     throw new AlreadyException();
-                TcpListener = new TcpListener(Utilities.ParseIPAddress(address));
-                TcpListener.Start();
+                var listener = new TcpListener(Utilities.ParseIPAddress(address));
+                try { listener.Start(); }
+                catch { listener.Stop(); throw; }
+                TcpListener = listener;
             }
         }
 

@@ -67,6 +67,7 @@ namespace EMI.Indicators
                 packetType = (byte)PacketType.RPC_Simple;
             }
 
+            byte orderChannel = 0;
             INGCArray sendArray = default;
             try
             {
@@ -85,15 +86,13 @@ namespace EMI.Indicators
                     DPack.DRPCReturn.PackUP(sendArray.Bytes, 1, ID, callId);
                     sendArray.Offset += bsize;
                 }
-                else if (guarant && client.TryGetOrderedChannel(ID, true, out byte orderChannel))
+                else if (guarant && client.TryGetOrderedChannel(ID, true, out orderChannel))
                 {
                     // Упорядоченный guaranteed-вызов: [type][channel:1][seq:2][methodId:8].
                     // seq берём из per-channel счётчика отправителя; на приёме — reorder-буфер.
                     packetType = (byte)PacketType.RPC_Ordered;
-                    short seq = client.NextOrderedSeq(orderChannel);
                     const int bsize = DPack.sizeof_DRPCOrdered + 1;
                     sendArray = new NGCArray(bsize + dataSize);
-                    DPack.DRPCOrdered.PackUP(sendArray.Bytes, 1, orderChannel, seq, ID);
                     sendArray.Offset += bsize;
                 }
                 else
@@ -108,47 +107,55 @@ namespace EMI.Indicators
                 packAction?.Invoke(sendArray);
                 sendArray.Offset = 0; // Offset использовался как курсор записи; данные начинаются с 0
 
-                // Register the return handle BEFORE sending so that
-                // RPC_Returned arriving on the receive thread always
-                // finds the callId in RPCReturn (eliminates the race
-                // that caused "TryGetValue => not found, timeout").
-                RCWaitHandle handle = null;
-                CancellationToken tokenPro = token;
-                if (type == RCType.ReturnWait)
+                if (type != RCType.ReturnWait)
                 {
-                    handle = new RCWaitHandle(this, callId);
-                    //TODO client.CancellationRun не реализован в AClient и HeadlessHandler
-                    if (client is Client real_client)
+                    token.ThrowIfCancellationRequested();
+                    if (packetType == (byte)PacketType.RPC_Ordered)
                     {
-                        tokenPro = CancellationTokenSource.CreateLinkedTokenSource(token, real_client.CancellationRun.Token).Token;
+                        // После назначения seq пользовательскую отмену не применяем: пропущенный seq
+                        // навсегда остановил бы упорядоченный канал на приёме. Отправку прерывает только разрыв.
+                        var connectionToken = ((Client)client).CancellationRun.Token;
+                        DPack.DRPCOrdered.PackUP(sendArray.Bytes, 1, orderChannel, client.NextOrderedSeq(orderChannel), ID);
+                        try { await client.Send(sendArray, true, connectionToken).ConfigureAwait(false); }
+                        catch when (!connectionToken.IsCancellationRequested)
+                        {
+                            ((Client)client).Disconnect("Ordered send failed");
+                            throw;
+                        }
                     }
-
-                    client.RPCReturn.TryAdd(callId, handle);
+                    else await client.Send(sendArray, guarant, token).ConfigureAwait(false);
+                    return null;
                 }
 
+                var connection = client is Client peer ? peer.CancellationRun.Token : CancellationToken.None;
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, connection);
+                deadline.CancelAfter(client.ReturnTimeout);
+                var handle = new RCWaitHandle(this, callId);
+                var pending = client.RPCReturn;
+                if (!pending.TryAdd(callId, handle))
+                    throw new InvalidOperationException("RPC call ID already in use");
                 try
                 {
-                    await client.Send(sendArray, guarant, token).ConfigureAwait(false);
-                }
-                catch
-                {
-                    // Send failed — remove the pre-registered handle so it
-                    // doesn't leak in RPCReturn.
-                    if (handle != null)
-                        client.RPCReturn.TryRemove(callId, out _);
-                    throw;
-                }
-
-                if (handle != null)
-                {
-                    await handle.Semaphore.WaitAsync(tokenPro).ConfigureAwait(false);
+                    await client.Send(sendArray, guarant, deadline.Token).ConfigureAwait(false);
+                    sendArray.Dispose();
+                    sendArray = null;
+                    await handle.Semaphore.WaitAsync(deadline.Token).ConfigureAwait(false);
+                    if (handle.Failed)
+                        throw new InvalidOperationException("Remote RPC failed");
                     return handle.ResultData;
                 }
-                return null;
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested && !token.IsCancellationRequested && !connection.IsCancellationRequested)
+                {
+                    throw new TimeoutException("RPC response timed out");
+                }
+                finally
+                {
+                    pending.TryRemove(callId, out _);
+                }
             }
             finally
             {
-                sendArray.Dispose();
+                sendArray?.Dispose();
             }
         }
 

@@ -64,6 +64,35 @@ namespace EMI.Network
             }
         }
 
+        internal static MiddlewareNetworkClient FromHandshake(INetworkClient raw, IPacketMiddleware[] chain)
+        {
+            foreach (var middleware in chain)
+            {
+                if (middleware is AesGcmMiddleware aes)
+                    raw.Disconnected += _ => aes.Dispose();
+            }
+            return new MiddlewareNetworkClient(raw, chain);
+        }
+
+        internal static async Task<MiddlewareNetworkClient> FromManualChain(
+            INetworkClient raw, IPacketMiddleware[] templates, bool server, CancellationToken token)
+        {
+            var chain = (IPacketMiddleware[])templates.Clone();
+            for (int i = 0; i < chain.Length; i++)
+            {
+                if (!(chain[i] is AesGcmMiddleware aes)) continue;
+                var psk = aes.CreateKeyExchange();
+                var handshake = server
+                    ? await PerformServerHandshake(raw, false, psk, token).ConfigureAwait(false)
+                    : await PerformClientHandshake(raw, false, psk, token).ConfigureAwait(false);
+                if (handshake.Error != null) throw new InvalidOperationException(handshake.Error);
+                var session = (AesGcmMiddleware)handshake.Middlewares[0];
+                raw.Disconnected += _ => session.Dispose();
+                chain[i] = session;
+            }
+            return new MiddlewareNetworkClient(raw, chain);
+        }
+
         /// <inheritdoc/>
         public Task<bool> Connect(string address, CancellationToken token)
         {
@@ -85,26 +114,25 @@ namespace EMI.Network
                 return;
             }
 
+            // После разрыва ключи уже уничтожены; ведём себя как транспорт без middleware — тихо ничего не отправляем.
+            if (!_inner.IsConnect) return;
+
             // Apply middleware chain: [0] → [1] → ... → wire
             INGCArray current = array;
-            INGCArray previous = null;
             try
             {
                 for (int i = 0; i < _middlewares.Length; i++)
                 {
                     var next = _middlewares[i].ProcessOutgoing(current);
-                    // Dispose intermediate buffers (but NOT the original input — caller owns it)
-                    if (previous != null)
-                        previous.Dispose();
-                    previous = current != array ? current : null;
+                    if (current != array && current != next) current.Dispose();
                     current = next;
                 }
 
-                // Dispose last intermediate if exists
-                if (previous != null && previous != current)
-                    previous.Dispose();
-
                 await _inner.Send(current, guaranteed, token).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException) when (!_inner.IsConnect)
+            {
+                // Разрыв случился между проверкой IsConnect и шифрованием.
             }
             finally
             {
@@ -117,31 +145,35 @@ namespace EMI.Network
         /// <inheritdoc/>
         public async Task<INGCArray> AcceptPacket(int max_size, CancellationToken token)
         {
-            var raw = await _inner.AcceptPacket(max_size, token).ConfigureAwait(false);
-
-            if (_middlewares.Length == 0 || raw.IsEmpty())
-                return raw;
-
-            // Apply middleware chain in reverse: wire → [N-1] → ... → [0]
-            INGCArray current = raw;
-            try
+            while (true)
             {
-                for (int i = _middlewares.Length - 1; i >= 0; i--)
+                var raw = await _inner.AcceptPacket(max_size, token).ConfigureAwait(false);
+
+                if (_middlewares.Length == 0 || raw.IsEmpty())
+                    return raw;
+
+                // Apply middleware chain in reverse: wire → [N-1] → ... → [0]
+                INGCArray current = raw;
+                try
                 {
-                    var next = _middlewares[i].ProcessIncoming(current);
-                    // Dispose previous (raw or intermediate)
-                    current.Dispose();
-                    current = next;
+                    for (int i = _middlewares.Length - 1; i >= 0 && current != null; i--)
+                    {
+                        var next = _middlewares[i] is LZ4Middleware lz4 ? lz4.ProcessIncoming(current, max_size) : _middlewares[i].ProcessIncoming(current);
+                        // Dispose previous (raw or intermediate)
+                        if (!ReferenceEquals(current, next)) current.Dispose();
+                        current = next;
+                    }
+                    // null = middleware молча отбросил пакет (дубль/повтор) — ждём следующий
+                    if (current == null) continue;
+                    if (current.Length - current.Offset > max_size) throw new InvalidOperationException("Decoded packet too large");
+                    return current;
                 }
-                return current;
-            }
-            catch
-            {
-                // On error, dispose whatever we have
-                if (current != raw)
+                catch
+                {
+                    // On error, dispose whatever we have
                     current?.Dispose();
-                raw?.Dispose();
-                throw;
+                    throw;
+                }
             }
         }
 
@@ -153,7 +185,7 @@ namespace EMI.Network
 
         #region Handshake Protocol
 
-        // Handshake v3 Protocol (binary, over raw INetworkClient BEFORE middleware is applied).
+        // Handshake v4 Protocol (binary, over raw INetworkClient BEFORE middleware is applied).
         // Ключ больше НЕ передаётся открытым текстом — его согласует IKeyExchange.
         //
         // Server → Client:
@@ -173,7 +205,7 @@ namespace EMI.Network
 
         private const byte MAGIC_HI = 0xE1;
         private const byte MAGIC_LO = 0x4D;
-        private const byte VERSION = 3;
+        private const byte VERSION = 4;
         private const byte FLAG_COMPRESS = 0x01;
         private const byte FLAG_ENCRYPT = 0x02;
 
@@ -201,7 +233,7 @@ namespace EMI.Network
             var d = new byte[n * 2];
             int p = 0;
             if (compress) { d[p++] = MiddlewareIds.LZ4; d[p++] = 1; }
-            if (encrypt) { d[p++] = MiddlewareIds.AesGcm; d[p++] = 1; }
+            if (encrypt) { d[p++] = MiddlewareIds.AesGcm; d[p++] = 2; }
             return d;
         }
 
@@ -209,16 +241,37 @@ namespace EMI.Network
         /// Строит цепочку middleware из флага сжатия и согласованного ключа
         /// (шифрование включается наличием ключа).
         /// </summary>
-        private static IPacketMiddleware[] BuildChain(bool compress, byte[] key)
+        private static IPacketMiddleware[] BuildChain(bool compress, byte[] key, byte[] offer, byte[] response, bool server)
         {
             var list = new System.Collections.Generic.List<IPacketMiddleware>(2);
             if (compress) list.Add(new LZ4Middleware());
-            if (key != null) list.Add(new AesGcmMiddleware(key));
+            if (key != null)
+            {
+                // Both handshake messages start with fresh, independent 128-bit salts.
+                byte[] context = new byte[33];
+                Buffer.BlockCopy(offer, 0, context, 0, 16);
+                Buffer.BlockCopy(response, 0, context, 16, 16);
+                using var mac = new System.Security.Cryptography.HMACSHA256(key);
+                byte[] clientKey = mac.ComputeHash(context);
+                context[32] = 1;
+                byte[] serverKey = mac.ComputeHash(context);
+                list.Add(server ? new AesGcmMiddleware(serverKey, clientKey) : new AesGcmMiddleware(clientKey, serverKey));
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(clientKey);
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(serverKey);
+            }
             return list.Count > 0 ? list.ToArray() : null;
         }
 
+        private static byte[] WithSalt(byte[] payload)
+        {
+            var bytes = new byte[16 + payload.Length];
+            System.Security.Cryptography.RandomNumberGenerator.Fill(bytes.AsSpan(0, 16));
+            payload.CopyTo(bytes, 16);
+            return bytes;
+        }
+
         /// <summary>
-        /// Handshake на стороне СЕРВЕРА (протокол v3): договаривается о флагах и стратегии обмена
+        /// Handshake на стороне СЕРВЕРА (протокол v4): договаривается о флагах и стратегии обмена
         /// ключами, выполняет обмен (ключ НЕ передаётся открытым текстом), строит middleware.
         /// Вызывается НА СЫРОМ INetworkClient (до middleware).
         /// </summary>
@@ -238,7 +291,7 @@ namespace EMI.Network
             if (useCompression) flags |= FLAG_COMPRESS;
             if (useEncryption) flags |= FLAG_ENCRYPT;
             byte[] descriptor = BuildDescriptor(useCompression, useEncryption);
-            byte[] offer = useEncryption ? keyExchange.ServerOffer() : Array.Empty<byte>();
+            byte[] offer = useEncryption ? WithSalt(keyExchange.ServerOffer()) : Array.Empty<byte>();
 
             await SendHandshakePacket(rawClient, flags, keyExchange.Id, offer, descriptor, token)
                 .ConfigureAwait(false);
@@ -246,6 +299,7 @@ namespace EMI.Network
             var recv = await rawClient.AcceptPacket(HANDSHAKE_MAX, token).ConfigureAwait(false);
             try
             {
+                token.ThrowIfCancellationRequested();
                 var parsed = ParseHandshakePacket(recv, "client");
                 if (parsed.Error != null) return new HandshakeResult { Error = parsed.Error };
                 if (parsed.Flags != flags)
@@ -255,9 +309,10 @@ namespace EMI.Network
                 string descErr = CompareDescriptor(parsed, descriptor);
                 if (descErr != null) return new HandshakeResult { Error = descErr };
 
-                byte[] key = useEncryption ? keyExchange.ServerComplete(parsed.Payload) : null;
-                return new HandshakeResult { Error = null, Middlewares = BuildChain(useCompression, key) };
+                byte[] key = useEncryption ? keyExchange.ServerComplete(parsed.Payload.AsSpan(16).ToArray()) : null;
+                return new HandshakeResult { Error = null, Middlewares = BuildChain(useCompression, key, offer, parsed.Payload, true) };
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
                 return new HandshakeResult { Error = "Handshake (server) failed: " + ex.Message };
@@ -286,6 +341,7 @@ namespace EMI.Network
             HandshakePacket srv;
             try
             {
+                token.ThrowIfCancellationRequested();
                 srv = ParseHandshakePacket(recv, "server");
             }
             finally
@@ -312,7 +368,7 @@ namespace EMI.Network
             byte[] key = null;
             if (cfgErr == null && useEncryption)
             {
-                try { key = keyExchange.ClientComplete(srv.Payload, out response); }
+                try { key = keyExchange.ClientComplete(srv.Payload.AsSpan(16).ToArray(), out response); response = WithSalt(response); }
                 catch (Exception ex) { cfgErr = "Handshake (client) key exchange failed: " + ex.Message; }
             }
 
@@ -320,10 +376,10 @@ namespace EMI.Network
                 .ConfigureAwait(false);
 
             if (cfgErr != null) return new HandshakeResult { Error = cfgErr };
-            return new HandshakeResult { Error = null, Middlewares = BuildChain(useCompression, key) };
+            return new HandshakeResult { Error = null, Middlewares = BuildChain(useCompression, key, srv.Payload, response, false) };
         }
 
-        /// <summary>Разобранный handshake-пакет протокола v3.</summary>
+        /// <summary>Разобранный handshake-пакет протокола v4.</summary>
         private struct HandshakePacket
         {
             public string Error;
@@ -334,7 +390,7 @@ namespace EMI.Network
         }
 
         /// <summary>
-        /// Отправляет handshake-пакет v3: magic+version, flags, kexId, payload (len16), descriptor (len8).
+        /// Отправляет handshake-пакет v4: magic+version, flags, kexId, payload (len16), descriptor (len8).
         /// </summary>
         private static async Task SendHandshakePacket(
             INetworkClient rawClient, byte flags, byte kexId,
@@ -362,7 +418,7 @@ namespace EMI.Network
         }
 
         /// <summary>
-        /// Разбирает входящий handshake-пакет v3. peer — "server"/"client" для сообщений об ошибке.
+        /// Разбирает входящий handshake-пакет v4. peer — "server"/"client" для сообщений об ошибке.
         /// </summary>
         private static HandshakePacket ParseHandshakePacket(INGCArray recv, string peer)
         {
@@ -371,7 +427,7 @@ namespace EMI.Network
 
             var b = recv.Bytes;
             int o = recv.Offset;
-            int len = recv.Length;
+            int len = recv.Length - o;
 
             // magic(2)+ver(1)+flags(1)+kex(1)+payloadLen(2)+descLen(1) = 8 минимум
             if (len < 8)

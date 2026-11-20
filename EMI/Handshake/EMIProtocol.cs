@@ -19,7 +19,7 @@ namespace EMI.Handshake
         /// Проверяется на ТОЧНОЕ равенство — межверсионная совместимость не поддерживается.
         /// Инкрементировать при любом изменении формата пакетов на проводе.
         /// </summary>
-        public const byte ProtocolVersion = 1;
+        public const byte ProtocolVersion = 2;
 
         /// <summary>Тип сообщения в handshake.</summary>
         internal enum MessageType : byte

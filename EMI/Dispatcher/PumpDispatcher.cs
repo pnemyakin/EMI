@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 
 namespace EMI
@@ -34,7 +34,7 @@ namespace EMI
     /// </remarks>
     public sealed class PumpDispatcher : IRpcDispatcher
     {
-        private readonly ConcurrentQueue<Action> _queue = new ConcurrentQueue<Action>();
+        private readonly Queue<(Action Run, Action Drop)> _queue = new Queue<(Action, Action)>();
 
         /// <summary>Максимальная глубина очереди; при превышении срабатывает <see cref="OverflowPolicy"/>. 0 = без лимита.</summary>
         public int MaxQueueDepth { get; }
@@ -43,7 +43,7 @@ namespace EMI
         public PumpOverflowPolicy OverflowPolicy { get; }
 
         /// <summary>Сколько вызовов ожидает в очереди прямо сейчас.</summary>
-        public int PendingCount => _queue.Count;
+        public int PendingCount { get { lock (_queue) return _queue.Count; } }
 
         /// <summary>
         /// Вызывается, когда обработчик бросил исключение (по умолчанию EMI логирует сам,
@@ -63,22 +63,33 @@ namespace EMI
         }
 
         /// <inheritdoc/>
-        public void Post(Action call)
+        public void Post(Action call) => Post(call, null);
+
+        internal void Post(Action call, Action onDrop)
         {
-            if (MaxQueueDepth > 0 && _queue.Count >= MaxQueueDepth)
+            Action dropped = null;
+            lock (_queue)
             {
-                switch (OverflowPolicy)
+                if (MaxQueueDepth == 0 || _queue.Count < MaxQueueDepth || OverflowPolicy == PumpOverflowPolicy.Ignore)
+                    _queue.Enqueue((call, onDrop));
+                else if (OverflowPolicy == PumpOverflowPolicy.DropOldest)
                 {
-                    case PumpOverflowPolicy.DropNewest:
-                        return; // новый вызов отбрасывается
-                    case PumpOverflowPolicy.DropOldest:
-                        _queue.TryDequeue(out _); // освобождаем место под новый
-                        break;
-                    case PumpOverflowPolicy.Ignore:
-                        break;
+                    dropped = _queue.Dequeue().Drop;
+                    _queue.Enqueue((call, onDrop));
                 }
+                else dropped = onDrop;
             }
-            _queue.Enqueue(call);
+            dropped?.Invoke();
+        }
+
+        private bool TryTake(out Action call)
+        {
+            lock (_queue)
+            {
+                if (_queue.Count == 0) { call = null; return false; }
+                call = _queue.Dequeue().Run;
+                return true;
+            }
         }
 
         /// <summary>
@@ -89,9 +100,9 @@ namespace EMI
         /// <returns>сколько вызовов исполнено</returns>
         public int Pump()
         {
-            int snapshot = _queue.Count;
+            int snapshot = PendingCount;
             int done = 0;
-            while (done < snapshot && _queue.TryDequeue(out var call))
+            while (done < snapshot && TryTake(out var call))
             {
                 done++;
                 try { call(); }
@@ -108,7 +119,7 @@ namespace EMI
         public int Pump(int max)
         {
             int done = 0;
-            while (done < max && _queue.TryDequeue(out var call))
+            while (done < max && TryTake(out var call))
             {
                 done++;
                 try { call(); }
@@ -143,7 +154,7 @@ namespace EMI
             long budgetTicks = budget.Ticks > 0 ? budget.Ticks : 0;
             var sw = Stopwatch.StartNew();
             int done = 0;
-            while (done < max && _queue.TryDequeue(out var call))
+            while (done < max && TryTake(out var call))
             {
                 done++;
                 try { call(); }
@@ -157,7 +168,13 @@ namespace EMI
         /// <summary>Отбросить все ожидающие вызовы без исполнения (например, при смене сцены).</summary>
         public void Clear()
         {
-            while (_queue.TryDequeue(out _)) { }
+            (Action Run, Action Drop)[] discarded;
+            lock (_queue)
+            {
+                discarded = _queue.ToArray();
+                _queue.Clear();
+            }
+            foreach (var item in discarded) item.Drop?.Invoke();
         }
     }
 }

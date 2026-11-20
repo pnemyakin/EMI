@@ -64,6 +64,109 @@ namespace EMI.Test
             }
         }
 
+        [TestMethod]
+        [Timeout(15000)]
+        public async Task ReturnWait_PreservesAsyncCallerAndSeparatesConcurrentResults()
+        {
+            using var env = await TestEnv.CreateAsync(useEncryption: true);
+            var echo = new Indicator.FuncOut<string, string>("ConcurrentEcho");
+            env.Server.RPC.RegisterMethodAsync<string, string>(async value =>
+            {
+                await Task.Yield();
+                Assert.AreSame(env.ServerClient, Client.CurrentCaller);
+                return value;
+            }, echo);
+            var calls = Enumerable.Range(1, 128).Select(async i =>
+            {
+                string expected = new string((char)('a' + i % 26), i);
+                Assert.AreEqual(expected, await echo.RCall(expected, env.Client, RCType.ReturnWait));
+            });
+            await Task.WhenAll(calls);
+            Assert.IsNull(Client.CurrentCaller);
+        }
+
+        [TestMethod]
+        [Timeout(15000)]
+        public async Task ReturnWait_CleansUpAfterErrorTimeoutAndCancellation()
+        {
+            using var env = await TestEnv.CreateAsync();
+            var method = new Indicator.FuncOut<int>("DelayedResult");
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => method.RCall(env.Client, RCType.ReturnWait));
+            var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            env.Server.RPC.RegisterMethodAsync<int>(() => gate.Task, method);
+            try
+            {
+                env.Client.ReturnTimeout = TimeSpan.FromMilliseconds(150);
+                await Assert.ThrowsExceptionAsync<TimeoutException>(() => method.RCall(env.Client, RCType.ReturnWait));
+                env.Client.ReturnTimeout = TimeSpan.FromSeconds(10);
+                using var cancel = new CancellationTokenSource(100);
+                try { await method.RCall(env.Client, RCType.ReturnWait, cancel.Token); Assert.Fail("Expected cancellation"); }
+                catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+                Assert.AreEqual(0, env.Client.RPCReturn.Count);
+            }
+            finally { gate.TrySetResult(42); }
+            Assert.AreEqual(42, await method.RCall(env.Client, RCType.ReturnWait));
+        }
+
+        [TestMethod]
+        [Timeout(15000)]
+        public async Task Accept_SkipsRejectedPeer_AndServerRestartsOnSameAddress()
+        {
+            var server = new Server(NetTCPV3Service.Service) { GameVersion = "1", GameVersionPolicy = Handshake.GameVersionPolicy.Exact };
+            var client = new Client(NetTCPV3Service.Service) { GameVersion = "2", UseEncryption = true };
+            server.UseEncryption = true;
+            string address = $"127.0.0.1#{GetPort()}";
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            server.Start(address);
+            try
+            {
+                var accepted = server.Accept();
+                await Assert.ThrowsExceptionAsync<MyException.EMIHandshakeException>(() => client.Connect(address, timeout.Token));
+                client.GameVersion = "1";
+                Assert.IsTrue(await client.Connect(address, timeout.Token));
+                Assert.IsTrue((await accepted.WaitAsync(timeout.Token)).IsConnect);
+                client.Disconnect();
+                server.Stop();
+                server.Start(address);
+                Assert.IsTrue(await client.Connect(address, timeout.Token));
+                Assert.IsTrue((await server.Accept().WaitAsync(timeout.Token)).IsConnect);
+            }
+            finally { client.Disconnect(); if (server.IsRun) server.Stop(); }
+        }
+
+        [TestMethod]
+        [Timeout(15000)]
+        public async Task Accept_OverlappingValidationsPublishInCompletionOrder()
+        {
+            using var entered = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var server = new Server(NetTCPV3Service.Service) { GameVersionPolicy = Handshake.GameVersionPolicy.Custom };
+            server.GameVersionValidator = (string local, string version, out string reason) =>
+            {
+                reason = "";
+                if (version == "first") { entered.Set(); resume.Wait(deadline.Token); }
+                return true;
+            };
+            string address = $"127.0.0.1#{GetPort()}";
+            var first = new Client(NetTCPV3Service.Service) { GameVersion = "first" };
+            var second = new Client(NetTCPV3Service.Service) { GameVersion = "second" };
+            server.Start(address);
+            try
+            {
+                var pending = first.Connect(address, deadline.Token);
+                Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(4)));
+                Assert.IsTrue(await second.Connect(address, deadline.Token));
+                var ready = await server.Accept().WaitAsync(deadline.Token);
+                Assert.IsTrue(ready.IsConnect);
+                Assert.IsFalse(pending.IsCompleted);
+                resume.Set();
+                Assert.IsTrue(await pending);
+                Assert.AreNotSame(ready, await server.Accept().WaitAsync(deadline.Token));
+            }
+            finally { resume.Set(); first.Disconnect(); second.Disconnect(); server.Stop(); }
+        }
+
         #region Connect / Disconnect
 
         [TestMethod("Интеграция: подключение и отключение")]

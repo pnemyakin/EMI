@@ -16,12 +16,10 @@ namespace EMI.DebugLog
         /// <param name="time">время когда было сгенерировано сообщение</param>
         /// <param name="message">текст сообщения</param>
         public delegate void Message(Client client, LogType type, DateTime time, string message);
-#if DEBUG
         /// <summary>
         /// Вызывается при создании сообщения
         /// </summary>
         public event Message OnMessage;
-#endif
         internal Logger()
         {
 
@@ -29,30 +27,39 @@ namespace EMI.DebugLog
 
         internal void Log(LogMessage message, params object[] format)
         {
-#if DEBUG
-            string msg = message.ArgCount > 0 ? message.Format(format) : message.Message;
-            Console.WriteLine(string.Concat("EMI => ", message.Type.ToString(), " => ", msg));
-            OnMessage?.Invoke(null, message.Type, DateTime.Now, msg);
+#if !DEBUG
+            if (OnMessage == null) return;
 #endif
+            string msg = message.ArgCount > 0 ? message.Format(format) : message.Message;
+#if DEBUG
+            Console.WriteLine(string.Concat("EMI => ", message.Type.ToString(), " => ", msg));
+#endif
+            OnMessage?.Invoke(null, message.Type, DateTime.Now, msg);
         }
 
         internal void Log(Client client, LogMessage message, params object[] format)
         {
-#if DEBUG
-            string msg = message.ArgCount > 0 ? message.Format(format) : message.Message;
-            Console.WriteLine(string.Concat("EMI => ", message.Type.ToString(), " => client: ", client.RemoteAddress, " => ", msg));
-            OnMessage?.Invoke(client, message.Type, DateTime.Now, msg);
+#if !DEBUG
+            if (OnMessage == null) return;
 #endif
+            string msg = message.ArgCount > 0 ? message.Format(format) : message.Message;
+#if DEBUG
+            Console.WriteLine(string.Concat("EMI => ", message.Type.ToString(), " => client: ", client.RemoteAddress, " => ", msg));
+#endif
+            OnMessage?.Invoke(client, message.Type, DateTime.Now, msg);
         }
 
 
         internal void Log(HeadlessHandler client, LogMessage message, params object[] format)
         {
-#if DEBUG
-            string msg = message.ArgCount > 0 ? message.Format(format) : message.Message;
-            Console.WriteLine(string.Concat("EMI => ", message.Type.ToString(), " => client: ", client.ToString(), " => ", msg));
-            OnMessage?.Invoke(null, message.Type, DateTime.Now, msg);
+#if !DEBUG
+            if (OnMessage == null) return;
 #endif
+            string msg = message.ArgCount > 0 ? message.Format(format) : message.Message;
+#if DEBUG
+            Console.WriteLine(string.Concat("EMI => ", message.Type.ToString(), " => client: ", client.ToString(), " => ", msg));
+#endif
+            OnMessage?.Invoke(null, message.Type, DateTime.Now, msg);
         }
 
         /// <summary>
@@ -62,8 +69,8 @@ namespace EMI.DebugLog
         {
 #if DEBUG
             Console.WriteLine(string.Concat("EMI => Warning => ", message));
-            OnMessage?.Invoke(null, LogType.Warning, DateTime.Now, message);
 #endif
+            OnMessage?.Invoke(null, LogType.Warning, DateTime.Now, message);
         }
     }
 }
