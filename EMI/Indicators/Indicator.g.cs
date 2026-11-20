@@ -4,6 +4,7 @@
 // </auto-generated>
 #pragma warning disable CS1591 // Missing XML comment for publicly visible type or member
 #pragma warning disable CS0618 // Obsolete member
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using SmartPackager;
@@ -8937,7 +8938,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, 0, null).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -8983,7 +8984,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9030,7 +9031,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9078,7 +9079,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9127,7 +9128,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9177,7 +9178,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9228,7 +9229,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9280,7 +9281,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9333,7 +9334,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9387,7 +9388,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9442,7 +9443,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9498,7 +9499,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9555,7 +9556,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9613,7 +9614,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9672,7 +9673,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9732,7 +9733,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9793,7 +9794,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9855,7 +9856,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9918,7 +9919,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -9982,7 +9983,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10047,7 +10048,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10113,7 +10114,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10180,7 +10181,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10248,7 +10249,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10317,7 +10318,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10387,7 +10388,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10458,7 +10459,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10530,7 +10531,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10603,7 +10604,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10677,7 +10678,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10752,7 +10753,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10828,7 +10829,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10905,7 +10906,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -10983,7 +10984,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11062,7 +11063,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11142,7 +11143,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11223,7 +11224,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11305,7 +11306,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11388,7 +11389,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11472,7 +11473,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11557,7 +11558,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11643,7 +11644,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11730,7 +11731,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11818,7 +11819,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11907,7 +11908,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -11997,7 +11998,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -12088,7 +12089,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -12180,7 +12181,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -12273,7 +12274,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -12367,7 +12368,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -12462,7 +12463,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -12558,7 +12559,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -12655,7 +12656,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -12753,7 +12754,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -12852,7 +12853,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -12952,7 +12953,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -13053,7 +13054,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -13155,7 +13156,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -13258,7 +13259,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -13362,7 +13363,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -13467,7 +13468,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -13573,7 +13574,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -13680,7 +13681,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -13788,7 +13789,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -13897,7 +13898,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -14007,7 +14008,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -14118,7 +14119,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -14230,7 +14231,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -14343,7 +14344,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -14457,7 +14458,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -14572,7 +14573,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -14688,7 +14689,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -14805,7 +14806,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -14923,7 +14924,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -15042,7 +15043,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -15162,7 +15163,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -15283,7 +15284,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -15405,7 +15406,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -15528,7 +15529,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -15652,7 +15653,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -15777,7 +15778,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -15903,7 +15904,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -16030,7 +16031,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -16158,7 +16159,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -16287,7 +16288,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -16417,7 +16418,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -16548,7 +16549,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -16680,7 +16681,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -16813,7 +16814,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -16947,7 +16948,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -17082,7 +17083,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89, t90)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -17218,7 +17219,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89, t90, t91)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -17355,7 +17356,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89, t90, t91, t92)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -17493,7 +17494,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89, t90, t91, t92, t93)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -17632,7 +17633,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89, t90, t91, t92, t93, t94)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -17772,7 +17773,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89, t90, t91, t92, t93, t94, t95)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -17913,7 +17914,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89, t90, t91, t92, t93, t94, t95, t96)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -18055,7 +18056,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89, t90, t91, t92, t93, t94, t95, t96, t97)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -18198,7 +18199,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89, t90, t91, t92, t93, t94, t95, t96, t97, t98)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -18342,7 +18343,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89, t90, t91, t92, t93, t94, t95, t96, t97, t98, t99)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;
@@ -18487,7 +18488,7 @@ namespace EMI.Indicators
                 var resultArray = await RCallLowPacked(client, type, token, dataSize, arr => DPack.PackUP(arr.Bytes, arr.Offset, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39, t40, t41, t42, t43, t44, t45, t46, t47, t48, t49, t50, t51, t52, t53, t54, t55, t56, t57, t58, t59, t60, t61, t62, t63, t64, t65, t66, t67, t68, t69, t70, t71, t72, t73, t74, t75, t76, t77, t78, t79, t80, t81, t82, t83, t84, t85, t86, t87, t88, t89, t90, t91, t92, t93, t94, t95, t96, t97, t98, t99, t100)).ConfigureAwait(false);
                 if (resultArray != null)
                 {
-                    DUnPack.UnPack(resultArray.Bytes, resultArray.Offset, out TOut result);
+                    DUnPack.UnPack(resultArray.Bytes.AsSpan(resultArray.Offset, resultArray.Length - resultArray.Offset), out TOut result);
                     return result;
                 }
                 return default;

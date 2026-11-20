@@ -212,7 +212,7 @@ namespace EMI.Test
             var micro = rpc.TryGetRegisteredMethod(indicator.ID);
             var payload = new byte[] { 0x01,0x00,0x00,0x00, 0x01 };
             var array = new EasyArray(payload);
-            micro(array);
+            Assert.ThrowsException<InvalidOperationException>(() => micro(array).GetAwaiter().GetResult());
         }
 
         [TestMethod("RegisterMethod<RawBuffer>: empty buffer handling")]

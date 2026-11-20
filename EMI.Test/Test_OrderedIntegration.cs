@@ -33,10 +33,6 @@ namespace EMI.Test
                 env.Server.Start($"any#{port}");
 
                 env.Client = new Client(NetTCPV3Service.Service);
-                // Получатель исполняет обработчики строго последовательно (inline),
-                // чтобы порядок старта = порядок seq был наблюдаем детерминированно.
-                env.Client.Dispatcher = InlineDispatcher.Instance;
-
                 using var cts = new CancellationTokenSource(10000);
                 var acceptTask = env.Server.Accept();
                 var ok = await env.Client.Connect($"127.0.0.1#{port}", cts.Token);
@@ -59,7 +55,7 @@ namespace EMI.Test
             using var env = await Env.CreateAsync();
 
             // Отправитель (серверный клиент) шлёт все guaranteed-вызовы упорядоченно.
-            env.ServerClient.OrderedGuaranteed = true;
+            Assert.IsTrue(env.ServerClient.OrderedGuaranteed);
 
             var received = new List<int>();
             var indicator = new Indicator.Func<int>("OrderedCounter");
@@ -109,12 +105,12 @@ namespace EMI.Test
                 Assert.AreEqual(i, ordered[i], $"нарушен порядок на позиции {i}");
         }
 
-        [TestMethod("Ordered: выключено по умолчанию — обычная доставка работает")]
+        [TestMethod("Ordered: явно выключено — обычная доставка работает")]
         [Timeout(20000)]
-        public async Task Ordered_Disabled_ByDefault()
+        public async Task Ordered_ExplicitlyDisabled()
         {
             using var env = await Env.CreateAsync();
-            // OrderedGuaranteed не трогаем (false) — вызовы идут как RPC_Simple.
+            env.ServerClient.OrderedGuaranteed = false;
 
             int sum = 0;
             var indicator = new Indicator.Func<int>("PlainCounter");

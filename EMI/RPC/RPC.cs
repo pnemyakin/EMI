@@ -31,6 +31,7 @@ namespace EMI
         /// Зарегистрированные методы - используется для вызова
         /// </summary>
         private readonly Dictionary<long, MicroFunc> RegisteredMethods = new Dictionary<long, MicroFunc>();
+        private readonly Dictionary<long, MicroFunc> _multicast = new Dictionary<long, MicroFunc>();
         private readonly Dictionary<long, ForwardingInfo> RegisteredForwarding = new Dictionary<long, ForwardingInfo>();
 
 #if DEBUG
@@ -114,18 +115,6 @@ namespace EMI
         }
 
         /// <summary>
-        /// Логирует исключения для вызова RPC метода
-        /// </summary>
-        internal static void LogRPCException(AIndicator indicator, Exception e)
-        {
-#if DEBUG
-            Console.WriteLine($"EMI RPC => Exception in [{indicator.Name}] (ID: {indicator.ID}): {e}");
-#else
-            Console.WriteLine($"EMI RPC => Exception (ID: {indicator.ID}): {e}");
-#endif
-        }
-
-        /// <summary>
         /// Попытка получить метод по ID - если не существует, вернёт null (потоко-безопасно)
         /// </summary>
         /// <param name="ID"></param>
@@ -134,6 +123,7 @@ namespace EMI
         {
             lock (this)
             {
+                if (_multicast.TryGetValue(ID, out var group)) return group;
                 RegisteredMethods.TryGetValue(ID, out var fun);
                 return fun;
             }
@@ -167,6 +157,7 @@ namespace EMI
                 if (RegisteredMethods.ContainsKey(id))
                 {
                     RegisteredMethods[id] += micro;
+                    UpdateMulticast(id);
 #if DEBUG
                     var dat = RegisteredMethodsName[id];
                     RegisteredMethodsName[id] = (dat.Item1, dat.Item2 + 1);
@@ -209,6 +200,19 @@ namespace EMI
             }
         }
 
+        private void UpdateMulticast(long id)
+        {
+            var methods = RegisteredMethods[id].GetInvocationList();
+            if (methods.Length == 1) { _multicast.Remove(id); return; }
+            _multicast[id] = async array =>
+            {
+                IRPCReturn result = null;
+                foreach (MicroFunc method in methods)
+                    result = await method(array).ConfigureAwait(true);
+                return result;
+            };
+        }
+
         #region RegisterMethod
 
         /// <summary>
@@ -220,14 +224,7 @@ namespace EMI
         {
             return RegisterMethodHelp(indicator, (INGCArray array) =>
             {
-                try
-                {
-                    method();
-                }
-                catch (Exception e)
-                {
-                    LogRPCException(indicator, e);
-                }
+                method();
                 return new ValueTask<IRPCReturn>((IRPCReturn)null);
             });
         }
@@ -242,21 +239,10 @@ namespace EMI
         /// <param name="indicator">ссылка на метод</param>
         public IRPCRemoveHandle RegisterMethod<Tout>(RPCfuncOut<Tout> method, Indicator.FuncOut<Tout> indicator)
         {
-            var @out = RPCReturn<Tout>.Create();
             return RegisterMethodHelp(indicator, (INGCArray array) =>
             {
-                Tout data;
-                try
-                {
-                    data = method();
-                }
-                catch (Exception e)
-                {
-                    data = default;
-                    LogRPCException(indicator, e);
-                }
-                @out.Set(data);
-                return new ValueTask<IRPCReturn>(@out);
+                var value = method();
+                return new ValueTask<IRPCReturn>(RPCReturn<Tout>.From(value));
             });
         }
 
@@ -270,8 +256,7 @@ namespace EMI
         {
             return RegisterMethodHelp(indicator, async (INGCArray array) =>
             {
-                try { await method().ConfigureAwait(true); }
-                catch (Exception e) { LogRPCException(indicator, e); }
+                await method().ConfigureAwait(true);
                 return (IRPCReturn)null;
             });
         }
@@ -283,12 +268,8 @@ namespace EMI
         {
             return RegisterMethodHelp(indicator, async (INGCArray array) =>
             {
-                Tout data;
-                try { data = await method().ConfigureAwait(true); }
-                catch (Exception e) { data = default; LogRPCException(indicator, e); }
-                var @out = RPCReturn<Tout>.Create();
-                @out.Set(data);
-                return (IRPCReturn)@out;
+                var value = await method().ConfigureAwait(true);
+                return RPCReturn<Tout>.From(value);
             });
         }
 
@@ -325,7 +306,8 @@ namespace EMI
                     var deleg = RPC.RegisteredMethods[ID];
                     if (deleg.GetInvocationList().GetLength(0) > 1)
                     {
-                        deleg -= Micro;
+                        RPC.RegisteredMethods[ID] = deleg - Micro;
+                        RPC.UpdateMulticast(ID);
 #if DEBUG
                         var dat = RPC.RegisteredMethodsName[ID];
                         RPC.RegisteredMethodsName[ID] = (dat.Item1, dat.Item2 - 1);

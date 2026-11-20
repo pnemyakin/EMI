@@ -17,5 +17,6 @@
         /// Приёмник переупорядочивает по seq в рамках канала (см. OrderedReorderBuffer).
         /// </summary>
         RPC_Ordered,
+        RPC_Failed,
     }
 }

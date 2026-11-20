@@ -36,6 +36,18 @@ namespace EMI.NetUDPv2
         /// <summary>NACK base: [type:1][count:2] = 3, + count*4 для seq</summary>
         public const int NackBaseSize = 3;
 
+        // Request/confirm: type + version + client nonce + cookie (zero in request).
+        // Challenge/accept: type + client nonce + cookie/session token.
+        public const int HelloSize = ConnectionRequestSize + sizeof(ulong);
+        public const int ReplySize = ConnectionAcceptSize + sizeof(ulong);
+
+        internal static ulong RandomToken()
+        {
+            byte[] bytes = new byte[sizeof(ulong)];
+            System.Security.Cryptography.RandomNumberGenerator.Fill(bytes);
+            return ReadUInt64(bytes, 0);
+        }
+
         // ── Write Helpers ──────────────────────────────────────────────────────
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

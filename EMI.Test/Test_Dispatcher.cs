@@ -134,6 +134,23 @@ namespace EMI.Test
             Assert.IsInstanceOfType(caught, typeof(InvalidOperationException));
         }
 
+        [DataTestMethod]
+        [DataRow(PumpOverflowPolicy.DropNewest)]
+        [DataRow(PumpOverflowPolicy.DropOldest)]
+        public async Task DroppedCallsReturnTheirBufferBudget(PumpOverflowPolicy policy)
+        {
+            var pump = new PumpDispatcher(1, policy);
+            var stack = new InputStackBuffer(2, 256);
+            for (int i = 0; i < 2; i++)
+            {
+                var handle = await stack.Retain(new FakeArray(32), default);
+                pump.Post(handle.Dispose, handle.Dispose);
+            }
+            Assert.AreEqual(32, stack.OccupiedCapacity);
+            pump.Clear();
+            Assert.AreEqual(0, stack.OccupiedCapacity);
+        }
+
         [TestMethod("Pump: Clear отбрасывает без исполнения")]
         public void Pump_Clear()
         {

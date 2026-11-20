@@ -1,150 +1,158 @@
 using System;
+using System.Buffers.Binary;
 using System.Security.Cryptography;
-using System.Threading;
 using EMI.NGC;
 
 namespace EMI.Network
 {
-    /// <summary>
-    /// Middleware шифрования AES-256-GCM.
-    /// Формат пакета: [nonce: 12 bytes] [tag: 16 bytes] [ciphertext]
-    /// Использует инкрементальный nonce (counter) — не требует ГПСЧ на каждый пакет.
-    /// Буферы выделяются из NGCArray пула — минимальный GC impact.
-    /// </summary>
-    public class AesGcmMiddleware : IPacketMiddleware, IDisposable
+    /// <summary>AES-GCM with a fresh sender salt and a bounded replay window per peer.</summary>
+    public sealed class AesGcmMiddleware : IPacketMiddleware, IDisposable
     {
         /// <inheritdoc/>
         public byte Id => MiddlewareIds.AesGcm;
-
         /// <inheritdoc/>
         public string Name => "AES-GCM";
-
         /// <inheritdoc/>
-        public byte Version => 1;
+        public byte Version => 2;
 
-        private const int NONCE_SIZE = 12;
-        private const int TAG_SIZE = 16;
-        private const int OVERHEAD = NONCE_SIZE + TAG_SIZE;
+        private const int SaltSize = 16;
+        private const int HeaderSize = SaltSize + sizeof(long);
+        private const int TagSize = 16;
+        // 2^18 пакетов (32 КБ памяти на соединение). Дубли внутри окна молча отбрасываются,
+        // пакет старше окна считается нарушением: иначе запоздавший ретрансмит reliable-пакета
+        // UDP-транспорт уже подтвердил бы, а здесь он бы тихо потерялся.
+        private const int Window = 1 << 18;
+        private readonly ulong[] _received = new ulong[Window / 64];
+        private readonly object _sendLock = new object();
+        private readonly object _receiveLock = new object();
+        private readonly byte[] _sendSalt = new byte[SaltSize];
+        private readonly byte[] _sendKey;
+        private readonly byte[] _receiveKey;
+        private readonly AesGcm _sender;
+        private AesGcm _receiver;
+        private byte[] _peerSalt;
+        private long _sent, _highest;
+        private bool _disposed;
 
-        private readonly byte[] _key;
-        private readonly AesGcm _aes;
-        private long _sendCounter;
+        /// <summary>For manually paired peers, supply a fresh shared secret for each connection.</summary>
+        public AesGcmMiddleware(byte[] key) : this(key, key) { }
 
-        // For unique nonce: 4 bytes instanceId + 8 bytes counter
-        private readonly byte[] _instanceId;
-
-        /// <summary>
-        /// Создаёт AES-GCM middleware с указанным ключом (PSK — Pre-Shared Key)
-        /// </summary>
-        /// <param name="key">Ключ шифрования: 16 (AES-128), 24 (AES-192) или 32 (AES-256) байт</param>
-        public AesGcmMiddleware(byte[] key)
+        internal AesGcmMiddleware(byte[] sendKey, byte[] receiveKey)
         {
-            if (key == null) throw new ArgumentNullException(nameof(key));
-            if (key.Length != 16 && key.Length != 24 && key.Length != 32)
-                throw new ArgumentException("Key must be 16, 24, or 32 bytes", nameof(key));
+            if (sendKey == null) throw new ArgumentNullException(nameof(sendKey));
+            if (sendKey.Length != 16 && sendKey.Length != 24 && sendKey.Length != 32)
+                throw new ArgumentException("Expected a 16, 24 or 32 byte AES key", nameof(sendKey));
+            _sendKey = (byte[])sendKey.Clone();
+            _receiveKey = (byte[])receiveKey.Clone();
+            RandomNumberGenerator.Fill(_sendSalt);
+            _sender = CreateCipher(_sendKey, _sendSalt);
+        }
 
-            _key = new byte[key.Length];
-            Buffer.BlockCopy(key, 0, _key, 0, key.Length);
+        internal IKeyExchange CreateKeyExchange() => new PreSharedKeyExchange(_sendKey);
 
-#pragma warning disable CA5401 // Nonce managed manually via counter
-            _aes = new AesGcm(_key);
-#pragma warning restore CA5401
-
-            // Generate unique instance ID from random for nonce uniqueness across sessions
-            _instanceId = new byte[4];
-            using (var rng = RandomNumberGenerator.Create())
-            {
-                rng.GetBytes(_instanceId);
-            }
+        private static AesGcm CreateCipher(byte[] key, byte[] salt)
+        {
+            using var mac = new HMACSHA256(key);
+            var derived = mac.ComputeHash(salt);
+            try { return new AesGcm(derived); }
+            finally { CryptographicOperations.ZeroMemory(derived); }
         }
 
         /// <inheritdoc/>
         public INGCArray ProcessOutgoing(INGCArray input)
         {
-            int plaintextLen = input.Length;
-            int totalSize = OVERHEAD + plaintextLen;
-
-            var output = new NGCArray(totalSize);
-
-            // Build nonce: [4 bytes instanceId] [8 bytes counter]
-            var nonce = new byte[NONCE_SIZE];
-            Buffer.BlockCopy(_instanceId, 0, nonce, 0, 4);
-            long counter = Interlocked.Increment(ref _sendCounter);
-            WriteInt64LE(nonce, 4, counter);
-
-            // Write nonce to output
-            Buffer.BlockCopy(nonce, 0, output.Bytes, 0, NONCE_SIZE);
-
-            // Encrypt: plaintext → ciphertext + tag
-            var tag = new byte[TAG_SIZE];
-
-            _aes.Encrypt(
-                nonce: nonce,
-                plaintext: new ReadOnlySpan<byte>(input.Bytes, input.Offset, plaintextLen),
-                ciphertext: new Span<byte>(output.Bytes, OVERHEAD, plaintextLen),
-                tag: tag);
-
-            // Write tag after nonce
-            Buffer.BlockCopy(tag, 0, output.Bytes, NONCE_SIZE, TAG_SIZE);
-
-            return output;
+            var data = input.Bytes.AsSpan(input.Offset, input.Length - input.Offset);
+            lock (_sendLock)
+            {
+                if (_disposed) throw new ObjectDisposedException(nameof(AesGcmMiddleware));
+                long sequence = checked(++_sent);
+                var output = new NGCArray(checked(HeaderSize + TagSize + data.Length));
+                try
+                {
+                    var bytes = output.Bytes.AsSpan(0, output.Length);
+                    _sendSalt.CopyTo(bytes);
+                    BinaryPrimitives.WriteInt64LittleEndian(bytes.Slice(SaltSize), sequence);
+                    _sender.Encrypt(bytes.Slice(HeaderSize - 12, 12), data,
+                        bytes.Slice(HeaderSize + TagSize), bytes.Slice(HeaderSize, TagSize));
+                    return output;
+                }
+                catch { output.Dispose(); throw; }
+            }
         }
 
         /// <inheritdoc/>
+        /// <remarks>Возвращает null для дублей, повторов (replay) и пакетов чужого отправителя.
+        /// Исключение бросается только при неверном формате или провале аутентификации.</remarks>
         public INGCArray ProcessIncoming(INGCArray input)
         {
-            if (input.Length < OVERHEAD)
-                throw new InvalidOperationException(
-                    $"AesGcmMiddleware: packet too short ({input.Length} bytes, minimum {OVERHEAD})");
-
-            int offset = input.Offset;
-            int ciphertextLen = input.Length - OVERHEAD;
-
-            // Extract nonce
-            var nonce = new byte[NONCE_SIZE];
-            Buffer.BlockCopy(input.Bytes, offset, nonce, 0, NONCE_SIZE);
-
-            // Extract tag
-            var tag = new byte[TAG_SIZE];
-            Buffer.BlockCopy(input.Bytes, offset + NONCE_SIZE, tag, 0, TAG_SIZE);
-
-            // Decrypt
-            var output = new NGCArray(ciphertextLen);
-            try
+            var bytes = input.Bytes.AsSpan(input.Offset, input.Length - input.Offset);
+            if (bytes.Length < HeaderSize + TagSize) throw new InvalidOperationException("Short AES-GCM packet");
+            var salt = bytes.Slice(0, SaltSize);
+            long sequence = BinaryPrimitives.ReadInt64LittleEndian(bytes.Slice(SaltSize));
+            lock (_receiveLock)
             {
-                _aes.Decrypt(
-                    nonce: nonce,
-                    ciphertext: new ReadOnlySpan<byte>(input.Bytes, offset + OVERHEAD, ciphertextLen),
-                    tag: tag,
-                    plaintext: new Span<byte>(output.Bytes, 0, ciphertextLen));
-            }
-            catch (CryptographicException ex)
-            {
-                output.Dispose();
-                throw new InvalidOperationException("AesGcmMiddleware: decryption failed (wrong key or corrupted data)", ex);
-            }
+                // Отражённый собственный пакет, пакет чужой сессии, дубль или повтор — молча отбрасываем:
+                // UDP может дублировать датаграммы, и это не повод рвать соединение.
+                if (_disposed || salt.SequenceEqual(_sendSalt) || (_peerSalt != null && !salt.SequenceEqual(_peerSalt)))
+                    return null;
+                int slot = (int)(sequence & (Window - 1));
+                ulong mask = 1UL << (slot & 63);
+                if (sequence <= 0 || sequence <= _highest - Window)
+                    throw new InvalidOperationException("AES-GCM packet outside replay window");
+                if (sequence <= _highest && (_received[slot / 64] & mask) != 0)
+                    return null;
 
-            return output;
+                var peerSalt = _peerSalt ?? salt.ToArray();
+                var cipher = _receiver ?? CreateCipher(_receiveKey, peerSalt);
+                var output = new NGCArray(bytes.Length - HeaderSize - TagSize);
+                try
+                {
+                    cipher.Decrypt(bytes.Slice(HeaderSize - 12, 12), bytes.Slice(HeaderSize + TagSize),
+                        bytes.Slice(HeaderSize, TagSize), output.Bytes.AsSpan(0, output.Length));
+                    _receiver = cipher;
+                    _peerSalt = peerSalt;
+                    if (sequence > _highest)
+                    {
+                        if (sequence - _highest >= Window) Array.Clear(_received, 0, _received.Length);
+                        else
+                            for (long i = _highest; i < sequence; i++)
+                            {
+                                int next = (int)((i + 1) & (Window - 1));
+                                _received[next / 64] &= ~(1UL << (next & 63));
+                            }
+                        _highest = sequence;
+                    }
+                    _received[slot / 64] |= mask;
+                    return output;
+                }
+                catch (CryptographicException e)
+                {
+                    output.Dispose();
+                    if (_receiver == null) cipher.Dispose();
+                    throw new InvalidOperationException("AES-GCM authentication failed", e);
+                }
+                catch
+                {
+                    output.Dispose();
+                    if (_receiver == null) cipher.Dispose();
+                    throw;
+                }
+            }
         }
 
-        /// <summary>
-        /// Освобождает ресурсы
-        /// </summary>
+        /// <inheritdoc/>
         public void Dispose()
         {
-            _aes?.Dispose();
-        }
-
-        private static void WriteInt64LE(byte[] buf, int offset, long value)
-        {
-            buf[offset] = (byte)(value);
-            buf[offset + 1] = (byte)(value >> 8);
-            buf[offset + 2] = (byte)(value >> 16);
-            buf[offset + 3] = (byte)(value >> 24);
-            buf[offset + 4] = (byte)(value >> 32);
-            buf[offset + 5] = (byte)(value >> 40);
-            buf[offset + 6] = (byte)(value >> 48);
-            buf[offset + 7] = (byte)(value >> 56);
+            lock (_sendLock)
+            lock (_receiveLock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _sender.Dispose();
+                _receiver?.Dispose();
+                CryptographicOperations.ZeroMemory(_sendKey);
+                CryptographicOperations.ZeroMemory(_receiveKey);
+            }
         }
     }
 }

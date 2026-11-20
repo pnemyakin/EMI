@@ -37,8 +37,10 @@ namespace EMI.Headless
         /// </summary>
         public readonly RPC RPC;
         /// <summary>
-        /// Ping
+        /// Журнал обработки RPC.
         /// </summary>
+        public readonly Logger Logger = new Logger();
+        /// <summary>Ping</summary>
         public TimeSpan Ping = new TimeSpan(0);
         /// <summary>
         /// Когда приходил прошлый запрос о пинге (для time out)
@@ -107,9 +109,11 @@ namespace EMI.Headless
                     for (int i = _middlewares.Length - 1; i >= 0; i--)
                     {
                         var next = _middlewares[i].ProcessIncoming(current);
-                        if (current != array)
+                        if (current != array && current != next)
                             current.Dispose();
                         current = next;
+                        // null = middleware молча отбросил пакет (дубль/повтор)
+                        if (current == null) return;
                     }
                     AcceptPacketInner(current);
                 }
@@ -125,23 +129,26 @@ namespace EMI.Headless
 
         private void AcceptPacketInner(INGCArray array)
         {
+            if ((uint)array.Offset >= (uint)array.Length) throw new InvalidOperationException("Missing EMI packet type");
             PacketType packetType = (PacketType)array.Bytes[array.Offset];
             array.Offset += 1;
             switch (packetType)
             {
                 case PacketType.Ping_Send:
                     array.Bytes[array.Offset - 1] = (byte)PacketType.Ping_Receive;
+                    array.Offset--;
                     SendWithMiddleware(array, true);
                     break;
                 case PacketType.Ping_Receive:
-                    DPack.DPing.UnPack(array.Bytes, array.Offset, out var time);
+                    DPack.DPing.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), out var time);
                     if (LastPing < time)
                         Ping = TickTime.Now - time;
                     LastPing = TickTime.Now;
                     break;
                 case PacketType.RPC_Simple:
                     {
-                        RPCRun(false, array);
+                        try { RPCRun(false, array); }
+                        catch (Exception e) { Logger.Log(this, Messages.AcceptPacketError, e.ToString()); }
                     }
                     break;
                 case PacketType.RPC_Return:
@@ -150,43 +157,8 @@ namespace EMI.Headless
                     }
                     break;
                 case PacketType.RPC_Returned:
-                    {
-                        // Распаковываем callId (не methodId)
-                        DPack.DRPCReturned.UnPack(array.Bytes, array.Offset, out var callId);
-                        array.Offset += DPack.sizeof_DRPCReturned;
-
-                        if (RPCReturn.TryRemove(callId, out var handle))
-                        {
-                            // Копируем данные ответа, так как array будет возвращён в пул
-                            int dataLength = array.Length - array.Offset;
-                            byte[] resultBytes = new byte[dataLength];
-                            System.Array.Copy(array.Bytes, array.Offset, resultBytes, 0, dataLength);
-                            handle.ResultData = new EasyArray(resultBytes);
-                            handle.Semaphore.Release();
-                        }
-                        else
-                        {
-                            // Handle может ещё не быть зарегистрирован — ждём асинхронно
-                            Task.Run(async () =>
-                            {
-                                using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
-                                {
-                                    while (!RPCReturn.TryRemove(callId, out handle))
-                                    {
-                                        if (cts.IsCancellationRequested)
-                                            return;
-                                        await Task.Delay(1).ConfigureAwait(false);
-                                    }
-                                    // Копируем данные ответа, так как array будет возвращён в пул
-                                    int dataLen = array.Length - array.Offset;
-                                    byte[] resBytes = new byte[dataLen];
-                                    System.Array.Copy(array.Bytes, array.Offset, resBytes, 0, dataLen);
-                                    handle.ResultData = new EasyArray(resBytes);
-                                    handle.Semaphore.Release();
-                                }
-                            });
-                        }
-                    }
+                case PacketType.RPC_Failed:
+                    CompleteReturn(array, packetType == PacketType.RPC_Failed);
                     break;
                 case PacketType.RPC_Forwarding:
                     throw new NotSupportedException("PacketType.RPC_Forwarding");
@@ -204,7 +176,7 @@ namespace EMI.Headless
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void RPCRun(bool needReturn, INGCArray array)
         {
-            DPack.DRPC.UnPack(array.Bytes, array.Offset, out var id);
+            DPack.DRPC.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), out var id);
             array.Offset += sizeof(long);
             var funcs = RPC.TryGetRegisteredMethod(id);
 
@@ -266,7 +238,7 @@ namespace EMI.Headless
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void RPCRunWithReturn(INGCArray array)
         {
-            DPack.DRPCReturn.UnPack(array.Bytes, array.Offset, out var methodId, out var callId);
+            DPack.DRPCReturn.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), out var methodId, out var callId);
             array.Offset += DPack.sizeof_DRPCReturn;
             var funcs = RPC.TryGetRegisteredMethod(methodId);
 
@@ -275,38 +247,26 @@ namespace EMI.Headless
                 funcs = LocalRPC.TryGetRegisteredMethod(methodId);
             }
 
-            if (funcs != null)
+            INGCArray response;
+            try
             {
-                var @return = funcs.Invoke(array).GetAwaiter().GetResult();
-                const int bsize = DPack.sizeof_DRPCReturned + 1;
-                int size = bsize;
-                if (@return != null)
-                    size += @return.PackSize;
-
-                INGCArray sendArray = new NGCArray(size);
-                try
-                {
-                    sendArray.Bytes[0] = (byte)PacketType.RPC_Returned;
-                    DPack.DRPCReturned.PackUP(sendArray.Bytes, 1, callId);
-                    if (@return != null)
-                    {
-                        sendArray.Offset += bsize;
-                        @return.PackUp(sendArray);
-                    }
-                    sendArray.Offset = 0; // сбрасываем offset перед отправкой
-                    SendWithMiddleware(sendArray, true);
-                }
-                finally
-                {
-                    sendArray.Dispose();
-                }
+                if (funcs == null) throw new InvalidOperationException("Unknown RPC");
+                var result = funcs.Invoke(array).GetAwaiter().GetResult();
+                int header = 1 + DPack.sizeof_DRPCReturned;
+                response = new EasyArray(checked(header + (result?.PackSize ?? 0)));
+                response.Bytes[0] = (byte)PacketType.RPC_Returned;
+                DPack.DRPCReturned.PackUP(response.Bytes, 1, callId);
+                response.Offset = header;
+                result?.PackUp(response);
+                response.Offset = 0;
             }
-            else
+            catch (Exception e)
             {
-#if DEBUG
-                Console.WriteLine($"EMI => Warning => HeadlessHandler: {Messages.RPCNotFound.Format(methodId, "unknown")}");
-#endif
+                Logger.Log(this, Messages.AcceptPacketError, e.ToString());
+                response = FailureResponse(callId);
             }
+            using (response)
+                SendWithMiddleware(response, true);
         }
 
         /// <summary>
@@ -337,20 +297,14 @@ namespace EMI.Headless
             }
 
             INGCArray current = array;
-            INGCArray previous = null;
             try
             {
                 for (int i = 0; i < _middlewares.Length; i++)
                 {
                     var next = _middlewares[i].ProcessOutgoing(current);
-                    if (previous != null)
-                        previous.Dispose();
-                    previous = current != array ? current : null;
+                    if (current != array && current != next) current.Dispose();
                     current = next;
                 }
-                if (previous != null && previous != current)
-                    previous.Dispose();
-
                 OnSendPacket(current, guaranteed);
             }
             finally

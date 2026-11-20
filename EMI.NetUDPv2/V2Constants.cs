@@ -9,7 +9,7 @@ namespace EMI.NetUDPv2
         /// <summary>
         /// Версия протокола (для проверки совместимости при handshake)
         /// </summary>
-        public const ushort ProtocolVersion = 2;
+        public const ushort ProtocolVersion = 3;
 
         /// <summary>
         /// Безопасный MTU по умолчанию (IPv4 + UDP header = 28 байт).
@@ -30,42 +30,42 @@ namespace EMI.NetUDPv2
         /// <summary>
         /// Максимальный размер данных в ненадёжном пакете при DefaultMTU (MTU - 1 байт type)
         /// </summary>
-        public const int MaxUnreliablePayload = DefaultMTU - 1;
+        public const int MaxUnreliablePayload = DefaultMTU - sizeof(ulong) - 1;
 
         /// <summary>
         /// Максимальный размер данных в надёжном пакете при DefaultMTU (MTU - 5 байт: type + seq)
         /// </summary>
-        public const int MaxReliablePayload = DefaultMTU - V2Headers.ReliableHeaderSize;
+        public const int MaxReliablePayload = DefaultMTU - sizeof(ulong) - V2Headers.ReliableHeaderSize;
 
         /// <summary>
         /// Максимальный размер данных в ненадёжном фрагменте при DefaultMTU (MTU - 1 type - 8 frag header)
         /// </summary>
-        public const int MaxUnreliableFragmentPayload = DefaultMTU - 1 - V2Headers.FragmentHeaderSize;
+        public const int MaxUnreliableFragmentPayload = DefaultMTU - sizeof(ulong) - 1 - V2Headers.FragmentHeaderSize;
 
         /// <summary>
         /// Максимальный размер данных в надёжном фрагменте при DefaultMTU (MTU - 5 reliable - 8 frag)
         /// </summary>
-        public const int MaxReliableFragmentPayload = DefaultMTU - V2Headers.ReliableHeaderSize - V2Headers.FragmentHeaderSize;
+        public const int MaxReliableFragmentPayload = DefaultMTU - sizeof(ulong) - V2Headers.ReliableHeaderSize - V2Headers.FragmentHeaderSize;
 
         /// <summary>
         /// Вычисляет MaxUnreliablePayload для заданного MTU
         /// </summary>
-        public static int CalcMaxUnreliablePayload(int mtu) => mtu - 1;
+        public static int CalcMaxUnreliablePayload(int mtu) => mtu - sizeof(ulong) - 1;
 
         /// <summary>
         /// Вычисляет MaxReliablePayload для заданного MTU
         /// </summary>
-        public static int CalcMaxReliablePayload(int mtu) => mtu - V2Headers.ReliableHeaderSize;
+        public static int CalcMaxReliablePayload(int mtu) => mtu - sizeof(ulong) - V2Headers.ReliableHeaderSize;
 
         /// <summary>
         /// Вычисляет MaxUnreliableFragmentPayload для заданного MTU
         /// </summary>
-        public static int CalcMaxUnreliableFragmentPayload(int mtu) => mtu - 1 - V2Headers.FragmentHeaderSize;
+        public static int CalcMaxUnreliableFragmentPayload(int mtu) => mtu - sizeof(ulong) - 1 - V2Headers.FragmentHeaderSize;
 
         /// <summary>
         /// Вычисляет MaxReliableFragmentPayload для заданного MTU
         /// </summary>
-        public static int CalcMaxReliableFragmentPayload(int mtu) => mtu - V2Headers.ReliableHeaderSize - V2Headers.FragmentHeaderSize;
+        public static int CalcMaxReliableFragmentPayload(int mtu) => mtu - sizeof(ulong) - V2Headers.ReliableHeaderSize - V2Headers.FragmentHeaderSize;
 
         /// <summary>
         /// Максимальное число фрагментов на сообщение (ushort max)
@@ -190,6 +190,19 @@ namespace EMI.NetUDPv2
         /// Увеличен чтобы пережить длительные ретрансмиссии при плохом соединении.
         /// </summary>
         public const int FragmentTimeoutMs = 60000;
+
+        /// <summary>
+        /// Таймаут для незавершённых unreliable фрагментированных сообщений (мс).
+        /// Потерянный фрагмент unreliable-сообщения никогда не придёт повторно, поэтому сборку
+        /// держим недолго: иначе при обычных потерях быстро упираемся в <see cref="MaxFragmentAssemblies"/>.
+        /// </summary>
+        public const int UnreliableFragmentTimeoutMs = 2000;
+
+        /// <summary>
+        /// Максимум одновременно собираемых фрагментированных сообщений.
+        /// При переполнении вытесняются самые старые unreliable-сборки.
+        /// </summary>
+        public const int MaxFragmentAssemblies = 64;
 
         /// <summary>
         /// Интервал внутреннего пинга (мс)

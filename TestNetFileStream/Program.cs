@@ -51,7 +51,7 @@ reconect:
                 Console.WriteLine("===============\n" + info.ToString());
             }
         },
-        bufferSize: 1024 * 1024);
+        chunkSize: 1024 * 1024);
 
     stopwatch.Stop();
 

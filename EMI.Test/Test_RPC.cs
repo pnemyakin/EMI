@@ -80,6 +80,8 @@ namespace EMI.Test
             h1.Remove();
             micro = rpc.TryGetRegisteredMethod(indicator.ID);
             Assert.IsNotNull(micro);
+            micro(INGCArrayUtils.EmptyArray).GetAwaiter().GetResult();
+            Assert.AreEqual(21, callCount);
         }
 
         [TestMethod("RegisterForwarding и TryGetRegisteredForwarding работают")]
@@ -174,10 +176,7 @@ namespace EMI.Test
             rpc.RegisterMethod(() => { throw new InvalidOperationException("Test"); }, indicator);
 
             var micro = rpc.TryGetRegisteredMethod(indicator.ID);
-            // Исключение ловится внутри lambda и выводится в Console.
-            // MicroFunc теперь возвращает ValueTask<IRPCReturn> (sync-путь завершён синхронно).
-            var result = micro(INGCArrayUtils.EmptyArray).GetAwaiter().GetResult();
-            Assert.IsNull(result); // Для void-метода возвращается null
+            Assert.ThrowsException<InvalidOperationException>(() => micro(INGCArrayUtils.EmptyArray).GetAwaiter().GetResult());
         }
 
         [TestMethod("Async: RegisterMethodAsync не блокирует — await реального Task, результат в ValueTask")]

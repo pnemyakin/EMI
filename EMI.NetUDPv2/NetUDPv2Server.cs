@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -17,6 +18,15 @@ namespace EMI.NetUDPv2
     public class NetUDPv2Server : INetworkServer
     {
         private UdpClient _socket;
+        private readonly byte[] _cookieKey = new byte[32];
+        public TimeSpan ConnectionTimeout { get; set; } = TimeSpan.FromMilliseconds(V2Constants.ConnectionTimeoutMs);
+        public int MaxClients { get; set; } = 1024;
+        /// <summary>
+        /// Максимум UDP-сессий с одного IP-адреса (разные порты одной машины). Без этого одна машина
+        /// может занять все <see cref="MaxClients"/>. Учтите NAT. 0 = без ограничения.
+        /// </summary>
+        public int MaxClientsPerAddress { get; set; } = 32;
+        private readonly Dictionary<IPAddress, int> _sessionsByAddress = new Dictionary<IPAddress, int>();
         private CancellationTokenSource _cts;
 
         /// <summary>
@@ -34,7 +44,7 @@ namespace EMI.NetUDPv2
         /// <summary>
         /// Очередь новых подключений
         /// </summary>
-        private readonly Channel<NetUDPv2Client> _acceptedClients = Channel.CreateUnbounded<NetUDPv2Client>();
+        private Channel<NetUDPv2Client> _acceptedClients;
 
         public void StartServer(string address)
         {
@@ -60,9 +70,11 @@ namespace EMI.NetUDPv2
                     _socket.Client.IOControl(unchecked((int)SIO_UDP_CONNRESET), new byte[] { 0 }, null);
                 }
 
+                RandomNumberGenerator.Fill(_cookieKey);
+                _acceptedClients = Channel.CreateBounded<NetUDPv2Client>(128);
                 _cts = new CancellationTokenSource();
 
-                _ = Task.Run(ReceiveLoop);
+                _ = ReceiveLoop(_socket, _cts.Token);
             }
         }
 
@@ -72,14 +84,18 @@ namespace EMI.NetUDPv2
             {
                 _cts?.Cancel();
 
+                _acceptedClients?.Writer.TryComplete();
+                List<NetUDPv2Client> clients;
                 lock (_clientsLock)
                 {
-                    foreach (var client in Clients.Values)
-                    {
-                        try { client.Disconnect("Server stopped"); }
-                        catch { }
-                    }
+                    clients = new List<NetUDPv2Client>(Clients.Values);
                     Clients.Clear();
+                    _sessionsByAddress.Clear();
+                }
+                foreach (var client in clients)
+                {
+                    try { client.Disconnect("Server stopped"); }
+                    catch { }
                 }
 
                 try { _socket?.Close(); }
@@ -121,18 +137,25 @@ namespace EMI.NetUDPv2
             lock (_clientsLock)
             {
                 if (Clients.TryGetValue(key, out var existing) && existing == client)
+                {
                     Clients.Remove(key);
+                    if (_sessionsByAddress.TryGetValue(endPoint.Address, out int count))
+                    {
+                        if (count <= 1) _sessionsByAddress.Remove(endPoint.Address);
+                        else _sessionsByAddress[endPoint.Address] = count - 1;
+                    }
+                }
             }
         }
 
-        private async Task ReceiveLoop()
+        private async Task ReceiveLoop(UdpClient socket, CancellationToken token)
         {
-            while (!_cts.IsCancellationRequested)
+            while (!token.IsCancellationRequested)
             {
                 UdpReceiveResult result;
                 try
                 {
-                    result = await _socket.ReceiveAsync().ConfigureAwait(false);
+                    result = await socket.ReceiveAsync().ConfigureAwait(false);
                 }
                 catch (ObjectDisposedException)
                 {
@@ -153,9 +176,13 @@ namespace EMI.NetUDPv2
                 var type = (V2PacketType)result.Buffer[0];
                 var key = new EndPointKey(result.RemoteEndPoint);
 
-                if (type == V2PacketType.ConnectionRequest)
+                if (type == V2PacketType.ConnectionRequest || type == V2PacketType.ConnectionConfirm)
                 {
-                    HandleConnectionRequest(result.RemoteEndPoint, result.Buffer, result.Buffer.Length, key);
+                    lock (this)
+                    {
+                        if (token.IsCancellationRequested) return;
+                        HandleConnectionRequest(result.RemoteEndPoint, result.Buffer, result.Buffer.Length, key);
+                    }
                 }
                 else
                 {
@@ -169,43 +196,62 @@ namespace EMI.NetUDPv2
                     {
                         client?.ProcessIncomingDatagram(result.Buffer, result.Buffer.Length);
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception) { client?.Disconnect("Invalid UDP datagram"); }
                 }
             }
         }
 
         private void HandleConnectionRequest(IPEndPoint remoteEP, byte[] data, int length, EndPointKey key)
         {
-            if (length < V2Headers.ConnectionRequestSize)
-                return;
-
-            V2Headers.ReadConnectionRequest(data, 0, out ushort version, out ulong token);
-
-            // Проверяем версию протокола
-            if (version != V2Constants.ProtocolVersion)
-                return;
-
-            lock (_clientsLock)
+            if (length != V2Headers.HelloSize) return;
+            V2Headers.ReadConnectionRequest(data, 0, out ushort version, out ulong nonce);
+            if (version != V2Constants.ProtocolVersion) return;
+            long epoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30;
+            ulong cookie = Cookie(remoteEP, nonce, epoch);
+            var reply = new byte[V2Headers.ReplySize];
+            V2Headers.WriteConnectionAccept(reply, 0, nonce);
+            if (data[0] == (byte)V2PacketType.ConnectionRequest)
             {
-                if (Clients.ContainsKey(key))
-                    return; // уже подключён
+                reply[0] = (byte)V2PacketType.ConnectionChallenge;
+                V2Headers.WriteUInt64(reply, V2Headers.ConnectionAcceptSize, cookie);
             }
-
-            var client = new NetUDPv2Client(this, remoteEP, MTU);
-
-            lock (_clientsLock)
+            else
             {
-                Clients[key] = client;
+                ulong proof = V2Headers.ReadUInt64(data, V2Headers.ConnectionRequestSize);
+                if (proof != cookie && proof != Cookie(remoteEP, nonce, epoch - 1)) return;
+                lock (_clientsLock)
+                {
+                    if (!Clients.TryGetValue(key, out var client))
+                    {
+                        if (Clients.Count >= MaxClients) return;
+                        _sessionsByAddress.TryGetValue(remoteEP.Address, out int perAddress);
+                        if (MaxClientsPerAddress > 0 && perAddress >= MaxClientsPerAddress) return;
+                        client = new NetUDPv2Client(this, remoteEP, MTU, nonce, V2Headers.RandomToken());
+                        Clients.Add(key, client);
+                        _sessionsByAddress[remoteEP.Address] = perAddress + 1;
+                        if (!_acceptedClients.Writer.TryWrite(client))
+                        {
+                            client.Disconnect("Server busy");
+                            return;
+                        }
+                    }
+                    if (client.ConnectionNonce != nonce) return;
+                    V2Headers.WriteUInt64(reply, V2Headers.ConnectionAcceptSize, client.SessionToken);
+                }
             }
+            SendTo(reply, reply.Length, remoteEP);
+        }
 
-            // Отправляем ConnectionAccept
-            var buffer = new byte[V2Headers.ConnectionAcceptSize];
-            V2Headers.WriteConnectionAccept(buffer, 0, token);
-            SendTo(buffer, buffer.Length, remoteEP);
-
-            _acceptedClients.Writer.TryWrite(client);
+        private ulong Cookie(IPEndPoint endpoint, ulong nonce, long epoch)
+        {
+            var address = endpoint.Address.GetAddressBytes();
+            var message = new byte[address.Length + 18];
+            address.CopyTo(message, 0);
+            V2Headers.WriteUInt16(message, address.Length, (ushort)endpoint.Port);
+            V2Headers.WriteUInt64(message, address.Length + 2, nonce);
+            V2Headers.WriteUInt64(message, address.Length + 10, (ulong)epoch);
+            using var hmac = new HMACSHA256(_cookieKey);
+            return V2Headers.ReadUInt64(hmac.ComputeHash(message), 0);
         }
     }
 }

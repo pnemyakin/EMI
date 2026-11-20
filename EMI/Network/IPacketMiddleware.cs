@@ -38,7 +38,8 @@ namespace EMI.Network
         /// Возвращённый массив будет Dispose после обработки вызывающим кодом.
         /// </summary>
         /// <param name="input">полученный пакет (caller отвечает за Dispose)</param>
-        /// <returns>восстановленный пакет (caller Dispose)</returns>
+        /// <returns>восстановленный пакет (caller Dispose) или null, если пакет нужно молча отбросить
+        /// (дубль, повтор и т.п.). Исключение означает нарушение протокола и разрывает соединение.</returns>
         INGCArray ProcessIncoming(INGCArray input);
     }
 }

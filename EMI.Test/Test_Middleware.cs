@@ -123,14 +123,15 @@ namespace EMI.Test
         {
             byte[] key = GenerateKey(32);
             using var aes = new AesGcmMiddleware(key);
+            using var peer = new AesGcmMiddleware(key);
 
             var data = CreateTestArray(200, 0x55);
             var encrypted = aes.ProcessOutgoing(data);
             
             // Encrypted should be different from original
-            Assert.AreEqual(data.Length + 28, encrypted.Length, "Should have 12 nonce + 16 tag overhead");
+            Assert.AreEqual(data.Length + 40, encrypted.Length, "Expected salt, sequence and tag");
             
-            var decrypted = aes.ProcessIncoming(encrypted);
+            var decrypted = peer.ProcessIncoming(encrypted);
             AssertArraysEqual(data, decrypted);
 
             data.Dispose();
@@ -145,10 +146,11 @@ namespace EMI.Test
             {
                 byte[] key = GenerateKey(keySize);
                 using var aes = new AesGcmMiddleware(key);
+                using var peer = new AesGcmMiddleware(key);
 
                 var data = CreateTestArray(100, (byte)keySize);
                 var encrypted = aes.ProcessOutgoing(data);
-                var decrypted = aes.ProcessIncoming(encrypted);
+                var decrypted = peer.ProcessIncoming(encrypted);
                 AssertArraysEqual(data, decrypted, $"Failed for key size {keySize}");
 
                 data.Dispose();
@@ -182,6 +184,7 @@ namespace EMI.Test
         {
             byte[] key = GenerateKey(32);
             using var aes = new AesGcmMiddleware(key);
+            using var peer = new AesGcmMiddleware(key);
 
             var data = CreateTestArray(100, 0x33);
             var encrypted = aes.ProcessOutgoing(data);
@@ -189,7 +192,7 @@ namespace EMI.Test
             // Corrupt ciphertext byte
             encrypted.Bytes[30] ^= 0xFF;
 
-            Assert.ThrowsException<InvalidOperationException>(() => aes.ProcessIncoming(encrypted));
+            Assert.ThrowsException<InvalidOperationException>(() => peer.ProcessIncoming(encrypted));
 
             data.Dispose();
             encrypted.Dispose();
@@ -200,9 +203,10 @@ namespace EMI.Test
         {
             byte[] key = GenerateKey(32);
             using var aes = new AesGcmMiddleware(key);
+            using var peer = new AesGcmMiddleware(key);
 
             var tooShort = new EasyArray(10);
-            Assert.ThrowsException<InvalidOperationException>(() => aes.ProcessIncoming(tooShort));
+            Assert.ThrowsException<InvalidOperationException>(() => peer.ProcessIncoming(tooShort));
         }
 
         [TestMethod("AES-GCM: невалидный размер ключа — ArgumentException")]
@@ -223,28 +227,23 @@ namespace EMI.Test
         {
             byte[] key = GenerateKey(32);
             using var aes = new AesGcmMiddleware(key);
+            using var peer = new AesGcmMiddleware(key);
 
             var data = CreateTestArray(50, 0x11);
             var enc1 = aes.ProcessOutgoing(data);
             var enc2 = aes.ProcessOutgoing(data);
 
-            // Nonces should differ (first 12 bytes)
-            bool noncesDiffer = false;
-            for (int i = 0; i < 12; i++)
-            {
-                if (enc1.Bytes[i] != enc2.Bytes[i])
-                {
-                    noncesDiffer = true;
-                    break;
-                }
-            }
-            Assert.IsTrue(noncesDiffer, "Each encryption should use a unique nonce");
+            Assert.AreNotEqual(BitConverter.ToInt64(enc1.Bytes, 16), BitConverter.ToInt64(enc2.Bytes, 16));
+            // Собственный (отражённый) пакет молча отбрасывается
+            Assert.IsNull(aes.ProcessIncoming(enc1));
 
             // But both should decrypt correctly
-            var dec1 = aes.ProcessIncoming(enc1);
-            var dec2 = aes.ProcessIncoming(enc2);
+            var dec1 = peer.ProcessIncoming(enc1);
+            var dec2 = peer.ProcessIncoming(enc2);
             AssertArraysEqual(data, dec1);
             AssertArraysEqual(data, dec2);
+            // Повтор (дубль датаграммы или replay) молча отбрасывается, а не рвёт соединение
+            Assert.IsNull(peer.ProcessIncoming(enc1));
 
             data.Dispose();
             enc1.Dispose();
@@ -260,7 +259,7 @@ namespace EMI.Test
             using var aes = new AesGcmMiddleware(key);
             Assert.AreEqual(MiddlewareIds.AesGcm, aes.Id);
             Assert.AreEqual("AES-GCM", aes.Name);
-            Assert.AreEqual((byte)1, aes.Version);
+            Assert.AreEqual((byte)2, aes.Version);
         }
 
         #endregion
@@ -273,8 +272,10 @@ namespace EMI.Test
             var lz4 = new LZ4Middleware { MinSizeToCompress = 32 };
             byte[] key = GenerateKey(32);
             using var aes = new AesGcmMiddleware(key);
+            using var peer = new AesGcmMiddleware(key);
 
             IPacketMiddleware[] chain = { lz4, aes };
+            IPacketMiddleware[] incoming = { lz4, peer };
 
             var data = CreateTestArray(500, 0xCC);
 
@@ -292,7 +293,7 @@ namespace EMI.Test
             current = encrypted;
             for (int i = chain.Length - 1; i >= 0; i--)
             {
-                var next = chain[i].ProcessIncoming(current);
+                var next = incoming[i].ProcessIncoming(current);
                 if (current != encrypted) current.Dispose();
                 current = next;
             }
@@ -309,10 +310,11 @@ namespace EMI.Test
         {
             byte[] key = GenerateKey(32);
             using var aes = new AesGcmMiddleware(key);
+            using var peer = new AesGcmMiddleware(key);
 
             var data = CreateTestArray(300, 0xDD);
             var enc = aes.ProcessOutgoing(data);
-            var dec = aes.ProcessIncoming(enc);
+            var dec = peer.ProcessIncoming(enc);
             AssertArraysEqual(data, dec);
 
             data.Dispose();
@@ -354,7 +356,7 @@ namespace EMI.Test
             Assert.AreEqual(MiddlewareIds.LZ4, desc[0]);
             Assert.AreEqual((byte)1, desc[1]); // LZ4 version
             Assert.AreEqual(MiddlewareIds.AesGcm, desc[2]);
-            Assert.AreEqual((byte)1, desc[3]); // AES version
+            Assert.AreEqual((byte)2, desc[3]); // AES version
         }
 
         [TestMethod("MiddlewareNetworkClient: без middleware — пустой дескриптор")]
@@ -570,13 +572,14 @@ namespace EMI.Test
         {
             byte[] key = GenerateKey(32);
             using var aes = new AesGcmMiddleware(key);
+            using var peer = new AesGcmMiddleware(key);
             var data = CreateTestArray(1024, 0x42);
             
             // Warmup
             for (int i = 0; i < 100; i++)
             {
                 var e = aes.ProcessOutgoing(data);
-                var d = aes.ProcessIncoming(e);
+                var d = peer.ProcessIncoming(e);
                 e.Dispose();
                 d.Dispose();
             }
@@ -586,7 +589,7 @@ namespace EMI.Test
             for (int i = 0; i < iterations; i++)
             {
                 var e = aes.ProcessOutgoing(data);
-                var d = aes.ProcessIncoming(e);
+                var d = peer.ProcessIncoming(e);
                 e.Dispose();
                 d.Dispose();
             }
@@ -605,7 +608,9 @@ namespace EMI.Test
             var lz4 = new LZ4Middleware { MinSizeToCompress = 0 };
             byte[] key = GenerateKey(32);
             using var aes = new AesGcmMiddleware(key);
+            using var peer = new AesGcmMiddleware(key);
             IPacketMiddleware[] chain = { lz4, aes };
+            IPacketMiddleware[] incoming = { lz4, peer };
 
             var data = CreateTestArray(1024, 0x42);
 
@@ -615,7 +620,7 @@ namespace EMI.Test
                 INGCArray c = data;
                 foreach (var mw in chain) { var n = mw.ProcessOutgoing(c); if (c != data) c.Dispose(); c = n; }
                 INGCArray d = c;
-                for (int j = chain.Length - 1; j >= 0; j--) { var n = chain[j].ProcessIncoming(d); if (d != c) d.Dispose(); d = n; }
+                for (int j = chain.Length - 1; j >= 0; j--) { var n = incoming[j].ProcessIncoming(d); if (d != c) d.Dispose(); d = n; }
                 c.Dispose();
                 d.Dispose();
             }
@@ -628,7 +633,7 @@ namespace EMI.Test
                 foreach (var mw in chain) { var n = mw.ProcessOutgoing(c); if (c != data) c.Dispose(); c = n; }
                 var enc = c;
                 INGCArray d = enc;
-                for (int j = chain.Length - 1; j >= 0; j--) { var n = chain[j].ProcessIncoming(d); if (d != enc) d.Dispose(); d = n; }
+                for (int j = chain.Length - 1; j >= 0; j--) { var n = incoming[j].ProcessIncoming(d); if (d != enc) d.Dispose(); d = n; }
                 enc.Dispose();
                 d.Dispose();
             }

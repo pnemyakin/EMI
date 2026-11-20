@@ -262,7 +262,7 @@ namespace EMI.Handshake
         private static async Task<Incoming> Receive(INetworkClient client, CancellationToken token)
         {
             var recv = await client.AcceptPacket(HandshakeMax, token).ConfigureAwait(false);
-            try { return Parse(recv); }
+            try { token.ThrowIfCancellationRequested(); return Parse(recv); }
             finally { recv.Dispose(); }
         }
 
@@ -278,7 +278,7 @@ namespace EMI.Handshake
 
             byte[] b = recv.Bytes;
             int o = recv.Offset;
-            int len = recv.Length;
+            int len = recv.Length - o;
             int end = o + len;
 
             if (len < PrefixSize)

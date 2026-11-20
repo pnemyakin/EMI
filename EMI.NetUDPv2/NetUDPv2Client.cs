@@ -27,7 +27,7 @@ namespace EMI.NetUDPv2
     /// - Pacing: плавная отправка вместо burst-ов
     /// - Send window: отклонение отправки если окно перегрузки заполнено (backpressure)
     /// </summary>
-    public class NetUDPv2Client : INetworkClient
+    public class NetUDPv2Client : INetworkClient, IReceiveSizeLimit
     {
         #region INetworkClient Properties
 
@@ -77,6 +77,19 @@ namespace EMI.NetUDPv2
         #region Reliability State
 
         /// <summary>Следующий sequence для отправки</summary>
+        internal ulong ConnectionNonce { get; private set; }
+        internal ulong SessionToken { get; private set; }
+        private uint _nextMissing;
+        private long _fragmentReservation;
+        private long _queuedBytes;
+        private volatile int _receiveLimit = 64 * 1024 * 1024;
+        private int _configuredLimit;
+        public int MaxPacketSize
+        {
+            get => _configuredLimit;
+            set { _configuredLimit = value; if (value > 0) _receiveLimit = value; }
+        }
+        public TimeSpan ConnectionTimeout { get; set; } = TimeSpan.FromMilliseconds(V2Constants.ConnectionTimeoutMs);
         private uint _sendSequence;
 
         /// <summary>Последний полученный sequence от удалённой стороны</summary>
@@ -222,8 +235,11 @@ namespace EMI.NetUDPv2
         /// <summary>
         /// Серверная инициализация (сервер создаёт для принятого подключения)
         /// </summary>
-        internal NetUDPv2Client(NetUDPv2Server server, IPEndPoint remoteEP, int mtu = 0)
+        internal NetUDPv2Client(NetUDPv2Server server, IPEndPoint remoteEP, int mtu, ulong nonce, ulong sessionToken)
         {
+            ConnectionTimeout = server.ConnectionTimeout;
+            ConnectionNonce = nonce;
+            SessionToken = sessionToken;
             _server = server;
             _remoteEndPoint = remoteEP;
             if (mtu > 0) _mtu = Math.Clamp(mtu, V2Constants.MinMTU, V2Constants.MaxMTU);
@@ -253,42 +269,37 @@ namespace EMI.NetUDPv2
                 _socket.Connect(ep);
                 _remoteEndPoint = ep;
 
-                ulong connectionToken = (ulong)DateTime.UtcNow.Ticks ^ (ulong)_rnd.Next();
-
-                var buffer = new byte[V2Headers.ConnectionRequestSize];
-                V2Headers.WriteConnectionRequest(buffer, 0, V2Constants.ProtocolVersion, connectionToken);
-
-                for (int attempt = 0; attempt < V2Constants.MaxConnectAttempts; attempt++)
+                ConnectionNonce = V2Headers.RandomToken();
+                var request = new byte[V2Headers.HelloSize];
+                V2Headers.WriteConnectionRequest(request, 0, V2Constants.ProtocolVersion, ConnectionNonce);
+                Task<UdpReceiveResult> receive = null;
+                for (int attempt = 0; attempt < V2Constants.MaxConnectAttempts && !token.IsCancellationRequested; attempt++)
                 {
-                    if (token.IsCancellationRequested)
-                        break;
-
-                    await _socket.SendAsync(buffer, buffer.Length).ConfigureAwait(false);
-
-                    var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    cts.CancelAfter(V2Constants.ConnectAttemptTimeoutMs);
-
-                    try
+                    await _socket.SendAsync(request, request.Length).ConfigureAwait(false);
+                    receive ??= _socket.ReceiveAsync();
+                    using var delay = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var timeout = Task.Delay(V2Constants.ConnectAttemptTimeoutMs, delay.Token);
+                    if (await Task.WhenAny(receive, timeout).ConfigureAwait(false) != receive) continue;
+                    delay.Cancel();
+                    var reply = (await receive.ConfigureAwait(false)).Buffer;
+                    receive = null;
+                    if (reply.Length != V2Headers.ReplySize || V2Headers.ReadConnectionAcceptToken(reply, 0) != ConnectionNonce)
+                        continue;
+                    ulong value = V2Headers.ReadUInt64(reply, V2Headers.ConnectionAcceptSize);
+                    if (reply[0] == (byte)V2PacketType.ConnectionChallenge)
                     {
-                        var result = await ReceiveWithTimeout(cts.Token).ConfigureAwait(false);
-                        if (result.HasValue && result.Value.Buffer.Length >= V2Headers.ConnectionAcceptSize)
-                        {
-                            var type = (V2PacketType)result.Value.Buffer[0];
-                            if (type == V2PacketType.ConnectionAccept)
-                            {
-                                var acceptToken = V2Headers.ReadConnectionAcceptToken(result.Value.Buffer, 0);
-                                if (acceptToken == connectionToken)
-                                {
-                                    IsConnect = true;
-                                    InitConnection();
-                                    _ = Task.Run(ClientReceiveLoop);
-                                    StartBackgroundLoops();
-                                    return true;
-                                }
-                            }
-                        }
+                        request[0] = (byte)V2PacketType.ConnectionConfirm;
+                        V2Headers.WriteUInt64(request, V2Headers.ConnectionRequestSize, value);
                     }
-                    catch (OperationCanceledException) { }
+                    else if (reply[0] == (byte)V2PacketType.ConnectionAccept && request[0] == (byte)V2PacketType.ConnectionConfirm)
+                    {
+                        SessionToken = value;
+                        IsConnect = true;
+                        InitConnection();
+                        _ = Task.Run(ClientReceiveLoop);
+                        StartBackgroundLoops();
+                        return true;
+                    }
                 }
 
                 try { _socket?.Close(); } catch { }
@@ -306,6 +317,9 @@ namespace EMI.NetUDPv2
 
         private void InitConnection()
         {
+            _nextMissing = 0;
+            _queuedBytes = 0;
+            _fragmentReservation = 0;
             _sendSequence = 0;
             _remoteSequence = 0;
             _hasReceivedReliable = false;
@@ -356,10 +370,7 @@ namespace EMI.NetUDPv2
 
         public void Disconnect(string user_error)
         {
-            if (!IsConnect)
-                return;
-
-            IsConnect = false;
+            if (!BeginDisconnect()) return;
 
             try
             {
@@ -375,6 +386,16 @@ namespace EMI.NetUDPv2
 
             CleanupConnection();
             Disconnected?.Invoke(user_error);
+        }
+
+        private bool BeginDisconnect()
+        {
+            lock (this)
+            {
+                if (!IsConnect) return false;
+                IsConnect = false;
+                return true;
+            }
         }
 
         private void CleanupConnection()
@@ -404,10 +425,13 @@ namespace EMI.NetUDPv2
                 _server?.RemoveClient(this, _remoteEndPoint);
             }
 
-            try { _receiveQueue?.Writer.TryComplete(); } catch { }
+            _receiveQueue?.Writer.TryComplete();
+            while (_receiveQueue != null && _receiveQueue.Reader.TryRead(out var packet))
+            {
+                Interlocked.Add(ref _queuedBytes, -packet.Bytes.Length);
+                packet.Dispose();
+            }
 
-            try { _sendSemaphore?.Dispose(); } catch { }
-            _sendSemaphore = new SemaphoreSlim(1, 1);
 
             // Будим WaitForCwnd чтобы он мог завершиться
             if (_cwndSignal != null && _cwndSignal.CurrentCount == 0)
@@ -422,8 +446,7 @@ namespace EMI.NetUDPv2
 
         public async Task Send(INGCArray array, bool guaranteed, CancellationToken token)
         {
-            if (!IsConnect)
-                return;
+            if (!IsConnect || array.Length == 0) return;
 
             if (!ShouldSend(guaranteed))
                 return;
@@ -502,7 +525,7 @@ namespace EMI.NetUDPv2
                 ? V2Constants.CalcMaxReliableFragmentPayload(_mtu)
                 : V2Constants.CalcMaxUnreliableFragmentPayload(_mtu);
 
-            int fragmentCount = (array.Length + maxPayload - 1) / maxPayload;
+            int fragmentCount = 1 + (array.Length - 1) / maxPayload;
             if (fragmentCount > V2Constants.MaxFragmentCount)
                 throw new ClientViolationRightsException(
                     $"Message too large for fragmentation: {array.Length} bytes, max {(long)V2Constants.MaxFragmentCount * maxPayload}");
@@ -615,10 +638,15 @@ namespace EMI.NetUDPv2
         {
             try
             {
-                if (IsServerSide)
-                    _server.SendTo(data, length, _remoteEndPoint);
-                else
-                    _socket?.Send(data, length);
+                byte[] datagram = System.Buffers.ArrayPool<byte>.Shared.Rent(length + sizeof(ulong));
+                try
+                {
+                    Buffer.BlockCopy(data, 0, datagram, 0, length);
+                    V2Headers.WriteUInt64(datagram, length, SessionToken);
+                    if (IsServerSide) _server.SendTo(datagram, length + sizeof(ulong), _remoteEndPoint);
+                    else _socket?.Send(datagram, length + sizeof(ulong));
+                }
+                finally { System.Buffers.ArrayPool<byte>.Shared.Return(datagram); }
             }
             catch (Exception e)
             {
@@ -635,11 +663,11 @@ namespace EMI.NetUDPv2
                 BuildSackRanges();
                 len = V2Headers.WriteAck(_ackBuffer, 0, _remoteSequence, _ackBitfield,
                     _sackRanges, _sackRangeCount);
+                SendRaw(_ackBuffer, len);
+                _lastAckSentMs = _sw.ElapsedMilliseconds;
+                _ackPending = false;
+                _unackedReliableCount = 0;
             }
-            SendRaw(_ackBuffer, len);
-            _lastAckSentMs = _sw.ElapsedMilliseconds;
-            _ackPending = false;
-            _unackedReliableCount = 0;
         }
 
         /// <summary>
@@ -694,7 +722,9 @@ namespace EMI.NetUDPv2
         {
             try
             {
+                if (MaxPacketSize <= 0) _receiveLimit = max_size;
                 var result = await _receiveQueue.Reader.ReadAsync(token).ConfigureAwait(false);
+                Interlocked.Add(ref _queuedBytes, -result.Bytes.Length);
                 if (result.Length > max_size)
                 {
                     result.Dispose();
@@ -735,8 +765,9 @@ namespace EMI.NetUDPv2
         /// </summary>
         internal void ProcessIncomingDatagram(byte[] data, int length)
         {
-            if (length < 1 || !IsConnect)
-                return;
+            if (!IsConnect || length <= sizeof(ulong) || length > _mtu) return;
+            length -= sizeof(ulong);
+            if (V2Headers.ReadUInt64(data, length) != SessionToken) return;
 
             _lastReceivedMs = _sw.ElapsedMilliseconds;
 
@@ -774,105 +805,110 @@ namespace EMI.NetUDPv2
             }
         }
 
-        private void HandleUnreliableData(byte[] data, int length)
+        private bool Enqueue(INGCArray packet)
         {
-            int payloadLen = length - 1;
-            if (payloadLen <= 0) return;
-
-            var ngcArray = new NGCArray(payloadLen);
-            Array.Copy(data, 1, ngcArray.Bytes, 0, payloadLen);
-
-            if (!_receiveQueue.Writer.TryWrite(ngcArray))
-                ngcArray.Dispose();
+            int size = packet.Bytes.Length;
+            if (Interlocked.Add(ref _queuedBytes, size) <= Math.Max(128L * 1024 * 1024, _receiveLimit) &&
+                _receiveQueue.Writer.TryWrite(packet)) return true;
+            Interlocked.Add(ref _queuedBytes, -size);
+            packet.Dispose();
+            return false;
         }
 
-        private void HandleReliableData(byte[] data, int length)
+        private bool EnqueuePayload(byte[] data, int offset, int length)
         {
-            if (length < V2Headers.ReliableHeaderSize) return;
+            if (length <= 0 || length > _receiveLimit) throw new InvalidOperationException("Invalid UDP payload size");
+            var buffer = new NGCArray(length);
+            Buffer.BlockCopy(data, offset, buffer.Bytes, 0, length);
+            return Enqueue(buffer);
+        }
 
+        private void HandleUnreliableData(byte[] data, int length) => EnqueuePayload(data, 1, length - 1);
+
+        private void HandleReliableData(byte[] data, int length) => ReceiveReliable(data, length, false);
+        private void HandleReliableFragment(byte[] data, int length) => ReceiveReliable(data, length, true);
+
+        private void ReceiveReliable(byte[] data, int length, bool fragmented)
+        {
+            int header = V2Headers.ReliableHeaderSize;
+            if (length < header) return;
             V2Headers.ReadReliableHeader(data, 0, out _, out uint seq);
-            int payloadLen = length - V2Headers.ReliableHeaderSize;
-
-            bool isDuplicate;
-            lock (_pendingLock) // Защищаем receiver state: _recentlyReceived, _receivedOutOfWindow, _ackBitfield
+            lock (_pendingLock)
             {
-                isDuplicate = !_recentlyReceived.Add(seq);
+                long gap = SequenceDiff(seq, _nextMissing);
+                // Leave packets beyond the window unacknowledged until missing data arrives.
+                if (gap >= V2Constants.MaxPendingReliablePackets) return;
+                if (gap >= 0 && !_recentlyReceived.Contains(seq))
+                {
+                    // Не приняли (очередь/сборки заполнены) — не подтверждаем, отправитель повторит позже.
+                    if (fragmented) { if (!ReceiveFragment(data, length, header, true)) return; }
+                    else if (length > header && !EnqueuePayload(data, header, length - header)) return;
+                    _recentlyReceived.Add(seq);
+                    while (_recentlyReceived.Remove(_nextMissing)) _nextMissing++;
+                }
+                if (_hasReceivedReliable && SequenceDiff(seq, _remoteSequence) < -V2Constants.AckBitfieldSize)
+                {
+                    // Confirm a late retransmission even after its original SACK range expired.
+                    int bytes = V2Headers.WriteAck(_ackBuffer, 0, seq, 0, _sackRanges, 0);
+                    SendRaw(_ackBuffer, bytes);
+                }
                 UpdateReceivedSequence(seq);
                 _ackPending = true;
-                if (++_unackedReliableCount >= V2Constants.DelayedAckThreshold)
-                    SendAck(); // lock(_pendingLock) реентрантен — безопасно
+                if (++_unackedReliableCount >= V2Constants.DelayedAckThreshold) SendAck();
             }
-
-            if (isDuplicate || payloadLen <= 0) return;
-
-            var ngcArray = new NGCArray(payloadLen);
-            Array.Copy(data, V2Headers.ReliableHeaderSize, ngcArray.Bytes, 0, payloadLen);
-
-            if (!_receiveQueue.Writer.TryWrite(ngcArray))
-                ngcArray.Dispose();
         }
 
-        private void HandleUnreliableFragment(byte[] data, int length)
+        private void HandleUnreliableFragment(byte[] data, int length) => ReceiveFragment(data, length, 1, false);
+
+        /// <returns>false — reliable-фрагмент сейчас не принят (нет места), его нельзя подтверждать.</returns>
+        private bool ReceiveFragment(byte[] data, int length, int header, bool reliable)
         {
-            if (length < 1 + V2Headers.FragmentHeaderSize) return;
+            int offset = header + V2Headers.FragmentHeaderSize;
+            if (length <= offset) throw new InvalidOperationException("Invalid fragment header");
+            V2Headers.ReadFragmentHeader(data, header, out uint id, out ushort index, out ushort count);
+            int size = length - offset;
+            int stride = _mtu - sizeof(ulong) - offset;
+            long reservation = (long)count * stride;
+            long start = (long)index * stride;
+            if (count == 0 || index >= count || (index != count - 1 && size != stride) ||
+                reservation - stride >= _receiveLimit || start + size > _receiveLimit)
+                throw new InvalidOperationException("Invalid UDP fragment size");
 
-            V2Headers.ReadFragmentHeader(data, 1, out uint msgId, out ushort fragIdx, out ushort fragCount);
-            int payloadOffset = 1 + V2Headers.FragmentHeaderSize;
-            int payloadLen = length - payloadOffset;
-            if (payloadLen <= 0) return;
-
-            AssembleFragment(msgId, fragIdx, fragCount, data, payloadOffset, payloadLen);
-        }
-
-        private void HandleReliableFragment(byte[] data, int length)
-        {
-            if (length < V2Headers.ReliableHeaderSize + V2Headers.FragmentHeaderSize)
-                return;
-
-            V2Headers.ReadReliableHeader(data, 0, out _, out uint seq);
-
-            bool isDuplicate;
-            lock (_pendingLock) // Защищаем receiver state: _recentlyReceived, _receivedOutOfWindow, _ackBitfield
-            {
-                isDuplicate = !_recentlyReceived.Add(seq);
-                UpdateReceivedSequence(seq);
-                _ackPending = true;
-                if (++_unackedReliableCount >= V2Constants.DelayedAckThreshold)
-                    SendAck(); // lock(_pendingLock) реентрантен — безопасно
-            }
-
-            if (isDuplicate) return;
-
-            V2Headers.ReadFragmentHeader(data, V2Headers.ReliableHeaderSize,
-                out uint msgId, out ushort fragIdx, out ushort fragCount);
-            int payloadOffset = V2Headers.ReliableHeaderSize + V2Headers.FragmentHeaderSize;
-            int payloadLen = length - payloadOffset;
-            if (payloadLen <= 0) return;
-
-            AssembleFragment(msgId, fragIdx, fragCount, data, payloadOffset, payloadLen);
-        }
-
-        private void AssembleFragment(uint msgId, ushort fragIdx, ushort fragCount,
-            byte[] data, int payloadOffset, int payloadLen)
-        {
             lock (_fragmentLock)
             {
-                if (!_fragmentBuffers.TryGetValue(msgId, out var assembly))
+                if (!_fragmentBuffers.TryGetValue(id, out var assembly))
                 {
-                    assembly = new FragmentAssembly(fragCount, _sw.ElapsedMilliseconds);
-                    _fragmentBuffers[msgId] = assembly;
+                    while (_fragmentBuffers.Count >= V2Constants.MaxFragmentAssemblies ||
+                           reservation + _fragmentReservation > (long)_receiveLimit + stride)
+                    {
+                        // Unreliable-сборки с потерянным фрагментом никогда не завершатся — вытесняем старейшую.
+                        // Остались только reliable-сборки. Reliable-фрагмент не подтверждаем (отправитель повторит,
+                        // когда текущие сборки завершатся), unreliable просто теряем.
+                        if (!EvictOldestUnreliableFragment()) return false;
+                    }
+                    assembly = new FragmentAssembly(count, _sw.ElapsedMilliseconds, reliable, reservation);
+                    _fragmentBuffers.Add(id, assembly);
+                    _fragmentReservation += reservation;
                 }
-
-                assembly.AddFragment(fragIdx, data, payloadOffset, payloadLen);
-
-                if (assembly.IsComplete)
+                if (assembly.TotalCount != count || assembly.Reliable != reliable)
+                    throw new InvalidOperationException("Inconsistent UDP fragment");
+                if (!assembly.AddFragment(index, data, offset, size)) return true; // дубликат
+                if (!assembly.IsComplete) return true;
+                if (!Enqueue(assembly.BuildMessage()))
                 {
-                    var assembled = assembly.BuildMessage();
-                    _fragmentBuffers.Remove(msgId);
-
-                    if (!_receiveQueue.Writer.TryWrite(assembled))
-                        assembled.Dispose();
+                    if (reliable)
+                    {
+                        // Приложение не успевает разбирать входящие (например, подвис главный поток).
+                        // Откатываем последний фрагмент и не подтверждаем его — сообщение соберётся
+                        // при ретрансмите, когда очередь освободится. Соединение не рвём.
+                        assembly.RemoveFragment(index);
+                        return false;
+                    }
                 }
+                _fragmentBuffers.Remove(id);
+                _fragmentReservation -= assembly.Reservation;
+                assembly.Dispose();
+                return true;
             }
         }
 
@@ -893,9 +929,8 @@ namespace EMI.NetUDPv2
                 catch { }
             }
 
-            if (IsConnect)
+            if (BeginDisconnect())
             {
-                IsConnect = false;
                 CleanupConnection();
                 Disconnected?.Invoke(reason);
             }
@@ -1048,20 +1083,6 @@ namespace EMI.NetUDPv2
                     _receivedOutOfWindow.Remove(s);
             }
 
-            // Ограничиваем размер _recentlyReceived: убираем записи далеко от _remoteSequence
-            if (_recentlyReceived.Count > 8192)
-            {
-                _tempRemoveList.Clear();
-                foreach (uint s in _recentlyReceived)
-                {
-                    long d = SequenceDiff(s, _remoteSequence);
-                    if (d < -16384)
-                        _tempRemoveList.Add(s);
-                }
-                foreach (uint s in _tempRemoveList)
-                    _recentlyReceived.Remove(s);
-            }
-
             // Трекинг для NACK
             if (_hasExpectedSeq)
             {
@@ -1074,6 +1095,70 @@ namespace EMI.NetUDPv2
         /// Включает gap-based fast retransmit: если в ACK видны подтверждённые seq
         /// выше неподтверждённого — считаем его потерянным.
         /// </summary>
+        /// <summary>
+        /// Подтверждает пакеты из SACK-диапазонов. Короткий диапазон (не длиннее числа ожидающих пакетов)
+        /// обходится по номерам, длинные проверяются одним проходом по ожидающим пакетам.
+        /// Стоимость — O(сумма min(длина, ожидающие)), а не O(ожидающие × диапазоны). Вызывать под _pendingLock.
+        /// </summary>
+        private int AckSackRanges(SackRange[] sackRanges, long nowMs)
+        {
+            int acked = 0;
+            int pendingCount = _pendingReliable.Count;
+            int bigCount = 0;
+            long bigTotal = 0;
+            Span<SackRange> big = stackalloc SackRange[Math.Min(sackRanges.Length, V2Constants.MaxSackRanges)];
+
+            for (int r = 0; r < sackRanges.Length && r < V2Constants.MaxSackRanges; r++)
+            {
+                var range = sackRanges[r];
+                int span = (int)(range.End - range.Start); // wrap-safe длина - 1
+                if (span < 0) continue;                  // некорректный диапазон
+                if ((long)span + 1 <= pendingCount)
+                {
+                    for (uint seq = range.Start; ; seq++)
+                    {
+                        if (_pendingReliable.TryGetValue(seq, out var packet))
+                        {
+                            _congestion?.OnPacketAcked(packet.Attempts == 0 ? nowMs - packet.FirstSentMs : -1);
+                            _pendingReliable.Remove(seq);
+                            acked++;
+                        }
+                        if (seq == range.End) break;
+                    }
+                }
+                else
+                {
+                    big[bigCount++] = range;
+                    bigTotal += (long)span + 1;
+                }
+            }
+
+            // Легитимные длинные диапазоны не пересекаются и лежат в окне отправки; если их суммарная
+            // длина больше — ACK подделан или повреждён, длинные диапазоны игнорируем (защита CPU).
+            if (bigCount == 0 || bigTotal > 2L * V2Constants.MaxPendingReliablePackets) return acked;
+
+            _tempRemoveList.Clear();
+            foreach (var kv in _pendingReliable)
+            {
+                for (int r = 0; r < bigCount; r++)
+                {
+                    if (kv.Key - big[r].Start <= big[r].End - big[r].Start)
+                    {
+                        _tempRemoveList.Add(kv.Key);
+                        break;
+                    }
+                }
+            }
+            foreach (uint seq in _tempRemoveList)
+            {
+                var packet = _pendingReliable[seq];
+                _congestion?.OnPacketAcked(packet.Attempts == 0 ? nowMs - packet.FirstSentMs : -1);
+                _pendingReliable.Remove(seq);
+                acked++;
+            }
+            return acked;
+        }
+
         private void ProcessAck(uint ackSequence, ulong ackBits, SackRange[] sackRanges)
         {
             long nowMs = _sw.ElapsedMilliseconds;
@@ -1119,23 +1204,8 @@ namespace EMI.NetUDPv2
                 }
 
                 // Подтверждаем из SACK-диапазонов
-                if (sackRanges != null)
-                {
-                    foreach (var range in sackRanges)
-                    {
-                        for (uint s = range.Start; s <= range.End; s++)
-                        {
-                            if (_pendingReliable.TryGetValue(s, out var p))
-                            {
-                                _congestion?.OnPacketAcked(p.Attempts == 0 ? (nowMs - p.FirstSentMs) : -1);
-                                _pendingReliable.Remove(s);
-                                ackedCount++;
-                            }
-                            // Safety: avoid infinite loop on wrap
-                            if (s == uint.MaxValue) break;
-                        }
-                    }
-                }
+                if (sackRanges != null && sackRanges.Length > 0 && _pendingReliable.Count > 0)
+                    ackedCount += AckSackRanges(sackRanges, nowMs);
 
                 // Gap-based fast retransmit:
                 // Отслеживаем конкретный seq (oldest unacked). Если один и тот же seq
@@ -1353,7 +1423,7 @@ namespace EMI.NetUDPv2
                 long nowMs = _sw.ElapsedMilliseconds;
 
                 // Проверяем таймаут
-                if (nowMs - _lastReceivedMs > V2Constants.ConnectionTimeoutMs)
+                if (nowMs - _lastReceivedMs > ConnectionTimeout.TotalMilliseconds)
                 {
                     Disconnect("Connection timeout");
                     return;
@@ -1394,12 +1464,14 @@ namespace EMI.NetUDPv2
 
         private void CleanupStaleFragments(long nowMs)
         {
+            bool reliableExpired = false;
             lock (_fragmentLock)
             {
                 List<uint> toRemove = null;
                 foreach (var kv in _fragmentBuffers)
                 {
-                    if (nowMs - kv.Value.CreatedMs > V2Constants.FragmentTimeoutMs)
+                    int timeout = kv.Value.Reliable ? V2Constants.FragmentTimeoutMs : V2Constants.UnreliableFragmentTimeoutMs;
+                    if (nowMs - kv.Value.CreatedMs > timeout)
                     {
                         if (toRemove == null) toRemove = new List<uint>();
                         toRemove.Add(kv.Key);
@@ -1412,12 +1484,39 @@ namespace EMI.NetUDPv2
                     {
                         if (_fragmentBuffers.TryGetValue(key, out var fb))
                         {
+                            reliableExpired |= fb.Reliable;
+                            _fragmentReservation -= fb.Reservation;
                             fb.Dispose();
                             _fragmentBuffers.Remove(key);
                         }
                     }
                 }
             }
+            if (reliableExpired) Disconnect("Reliable fragment assembly timed out");
+        }
+
+        /// <summary>
+        /// Удаляет самую старую unreliable-сборку. Вызывать под <see cref="_fragmentLock"/>.
+        /// </summary>
+        /// <returns>false, если unreliable-сборок нет.</returns>
+        private bool EvictOldestUnreliableFragment()
+        {
+            uint oldestId = 0;
+            FragmentAssembly oldest = null;
+            foreach (var kv in _fragmentBuffers)
+            {
+                if (kv.Value.Reliable) continue;
+                if (oldest == null || kv.Value.CreatedMs < oldest.CreatedMs)
+                {
+                    oldest = kv.Value;
+                    oldestId = kv.Key;
+                }
+            }
+            if (oldest == null) return false;
+            _fragmentBuffers.Remove(oldestId);
+            _fragmentReservation -= oldest.Reservation;
+            oldest.Dispose();
+            return true;
         }
 
         #endregion
@@ -1445,7 +1544,7 @@ namespace EMI.NetUDPv2
                     if ((_ackBitfield & (1UL << i)) == 0)
                     {
                         uint missingSeq = _remoteSequence - (uint)(1 + i);
-                        if (!_receivedOutOfWindow.Contains(missingSeq))
+                        if (SequenceDiff(missingSeq, _nextMissing) >= 0 && !_receivedOutOfWindow.Contains(missingSeq))
                         {
                             if (currentMissing == null) currentMissing = new HashSet<uint>();
                             currentMissing.Add(missingSeq);
@@ -1492,12 +1591,12 @@ namespace EMI.NetUDPv2
             {
                 if (guaranteed)
                     return true;
-                return _rnd.NextDouble() - (1.0000001 - rate) >= 0;
+                lock (_rateLock) return _rnd.NextDouble() < rate;
             }
 
             // RandomDropType.All
             if (guaranteed) return true;
-            return _rnd.NextDouble() - (1.0000001 - rate) >= 0;
+            lock (_rateLock) return _rnd.NextDouble() < rate;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1528,24 +1627,6 @@ namespace EMI.NetUDPv2
         #endregion
 
         #region Helpers
-
-        private async Task<UdpReceiveResult?> ReceiveWithTimeout(CancellationToken token)
-        {
-            try
-            {
-                var receiveTask = _socket.ReceiveAsync();
-                var delayTask = Task.Delay(-1, token);
-
-                var completed = await Task.WhenAny(receiveTask, delayTask).ConfigureAwait(false);
-                if (completed == receiveTask)
-                    return receiveTask.Result;
-                return null;
-            }
-            catch
-            {
-                return null;
-            }
-        }
 
         #endregion
     }
@@ -1600,8 +1681,12 @@ namespace EMI.NetUDPv2
 
         public bool IsComplete => _receivedCount == TotalCount;
 
-        public FragmentAssembly(int fragmentCount, long createdMs)
+        public readonly bool Reliable;
+        public readonly long Reservation;
+        public FragmentAssembly(int fragmentCount, long createdMs, bool reliable, long reservation)
         {
+            Reliable = reliable;
+            Reservation = reservation;
             TotalCount = fragmentCount;
             _fragments = new byte[fragmentCount][];
             _fragmentLengths = new int[fragmentCount];
@@ -1609,16 +1694,27 @@ namespace EMI.NetUDPv2
             CreatedMs = createdMs;
         }
 
-        public void AddFragment(ushort index, byte[] data, int offset, int length)
+        /// <returns>false для дубликата или неверного индекса.</returns>
+        public bool AddFragment(ushort index, byte[] data, int offset, int length)
         {
-            if (index >= TotalCount) return;
-            if (_fragments[index] != null) return; // дубликат
+            if (index >= TotalCount) return false;
+            if (_fragments[index] != null) return false; // дубликат
 
             byte[] copy = new byte[length];
             Array.Copy(data, offset, copy, 0, length);
             _fragments[index] = copy;
             _fragmentLengths[index] = length;
             _receivedCount++;
+            return true;
+        }
+
+        /// <summary>Откатывает принятый фрагмент (сообщение соберётся при его повторной доставке).</summary>
+        public void RemoveFragment(ushort index)
+        {
+            if (index >= TotalCount || _fragments[index] == null) return;
+            _fragments[index] = null;
+            _fragmentLengths[index] = 0;
+            _receivedCount--;
         }
 
         public INGCArray BuildMessage()

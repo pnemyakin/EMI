@@ -55,6 +55,20 @@ namespace EMI
             MaxBytesCount = capacity;
         }
 
+        // The network reader already owns the packet. Charge it directly until dispatch finishes.
+        public async Task<Handle> Retain(INGCArray packet, CancellationToken token)
+        {
+            try
+            {
+                while (BytesCount >= MaxBytesCount)
+                    await Task.Delay(1, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                lock (this) BytesCount += packet.Bytes.Length;
+                return new Handle(this, packet);
+            }
+            catch { packet.Dispose(); throw; }
+        }
+
         /// <summary>
         /// Положить в стек массив (если в стеке превышен лимит вместимости, операция будет ожидать освобождения стека) [если лимит не превышен в стек может быть добавлен элемент размер которого превышает лимит]
         /// </summary>
@@ -99,9 +113,10 @@ namespace EMI
         /// <summary>
         /// Хранит в себе полученный массив из стека, нужен что бы освободить лимит в стеке после окончания использования массива
         /// </summary>
-        public struct Handle : IDisposable
+        public sealed class Handle : IDisposable
         {
-            private InputStackBuffer MyStackBuffer;
+            private readonly InputStackBuffer MyStackBuffer;
+            private int _disposed;
             public readonly INGCArray Buffer;
 
             internal Handle(InputStackBuffer myStackBuffer, INGCArray buffer)
@@ -115,13 +130,13 @@ namespace EMI
             /// </summary>
             public void Dispose()
             {
+                if (Interlocked.Exchange(ref _disposed, 1) != 0 || Buffer == null) return;
                 if (MyStackBuffer != null)
                 {
                     lock (MyStackBuffer)
                     {
                         MyStackBuffer.BytesCount -= Buffer.Bytes.Length;
                     }
-                    MyStackBuffer = null;
                 }
                 Buffer?.Dispose();
             }

@@ -60,14 +60,16 @@ namespace EMI.NetUDP
             {
                 CTS?.Cancel();
 
+                List<NetUDPClient> clients;
                 lock (ClientsLock)
                 {
-                    foreach (var client in Clients.Values)
-                    {
-                        try { client.Disconnect("Server stopped"); }
-                        catch { }
-                    }
+                    clients = new List<NetUDPClient>(Clients.Values);
                     Clients.Clear();
+                }
+                foreach (var client in clients)
+                {
+                    try { client.Disconnect("Server stopped"); }
+                    catch { }
                 }
 
                 try { Socket?.Close(); }

@@ -112,6 +112,10 @@ namespace EMI
         /// Ссылка на сервер (если клиент серверный)
         /// </summary>
         private readonly Server Server;
+        private readonly INetworkService _service;
+        private bool _hasAttemptedConnect;
+        private INetworkClientDisconnected _onTransportDisconnect;
+        private int _connecting;
         /// <summary>
         /// Логи сервера и клиентов
         /// </summary>
@@ -138,12 +142,14 @@ namespace EMI
         }
 
         /// <summary>
-        /// Клиент, чей RPC обрабатывается прямо сейчас на этом потоке (thread-local).
-        /// Устанавливается в RPCRunWithReturn/RPCRun перед вызовом обработчика.
-        /// Используется серверными обработчиками для определения вызывающего клиента.
+        /// Клиент, вызвавший текущий RPC, включая асинхронные продолжения.
         /// </summary>
-        [ThreadStatic]
-        public static Client CurrentCaller;
+        public static Client CurrentCaller
+        {
+            get => Caller.Value;
+            set => Caller.Value = value;
+        }
+        private static readonly AsyncLocal<Client> Caller = new AsyncLocal<Client>();
 
         /// <summary>
         /// Middleware цепочка (null = отключено, нулевой overhead)
@@ -211,16 +217,16 @@ namespace EMI
         /// <summary>
         /// Глобальный режим очерёдности: если true, ВСЕ guaranteed-вызовы (кроме forwarding/return)
         /// отправляются упорядоченно по общему каналу 0. Точечную очерёдность для отдельных методов
-        /// задавайте через <see cref="SetOrderedChannel"/>. По умолчанию false — нулевой overhead.
+        /// задавайте через <see cref="SetOrderedChannel"/>. По умолчанию включено.
         /// Устанавливать до отправки вызовов.
         /// </summary>
-        public bool OrderedGuaranteed { get; set; }
+        public bool OrderedGuaranteed { get; set; } = true;
 
         /// <summary>Канал для глобального режима <see cref="OrderedGuaranteed"/>.</summary>
         internal const byte GlobalOrderedChannel = 0;
 
         /// <summary>Метод → канал очерёдности (точечный режим). null пока не задан ни один.</summary>
-        private Dictionary<long, byte> _orderedMethods;
+        private ConcurrentDictionary<long, byte> _orderedMethods;
         /// <summary>Счётчики seq отправителя по каналам (индекс = channel 0..255). Лениво.</summary>
         private int[] _sendSeq;
         /// <summary>Reorder-буферы приёма по каналам. Лениво, только для реально используемых каналов.</summary>
@@ -238,9 +244,8 @@ namespace EMI
         /// <param name="channel">номер канала очерёдности (0..255)</param>
         public void SetOrderedChannel(long methodId, byte channel)
         {
-            var map = _orderedMethods ?? new Dictionary<long, byte>();
+            var map = _orderedMethods ?? Interlocked.CompareExchange(ref _orderedMethods, new ConcurrentDictionary<long, byte>(), null) ?? _orderedMethods;
             map[methodId] = channel;
-            _orderedMethods = map;
         }
 
         /// <inheritdoc/>
@@ -284,7 +289,7 @@ namespace EMI
             var buffer = buffers.GetOrAdd(channel, ch => new Ordering.ReorderBuffer(
                 ch,
                 // release: упорядоченный пакет уходит в общий RPC-путь (диспетчер исполнит на нужном потоке).
-                h => DispatchRPCRun(false, h, CancellationRun.Token),
+                h => DispatchRPCRun(false, h, CancellationRun.Token, ordered: true),
                 // overflow/stall: разрыв соединения с причиной.
                 reason =>
                 {
@@ -312,6 +317,8 @@ namespace EMI
             get => _dispatcher;
             set => _dispatcher = value ?? throw new ArgumentNullException(nameof(value));
         }
+        private readonly TaskFactory _orderedWorker = new TaskFactory(
+            new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, 1).ExclusiveScheduler);
         private IRpcDispatcher _dispatcher = ThreadPoolDispatcher.Instance;
 
         /// <summary>
@@ -323,6 +330,7 @@ namespace EMI
         {
             ThrowIfBigEndian();
             Logger = new Logger();
+            _service = network;
             MyNetworkClient = network.GetNewClient();
             RPC = LocalRPC;
             Init();
@@ -370,6 +378,9 @@ namespace EMI
             if (server.RateLimit != null)
                 _rateLimiter = new RpcRateLimiter(server.RateLimit);
 
+            MaxPacketAcceptSize = server.MaxPacketAcceptSize;
+            RandomDrop = server.RandomDrop;
+            PingTimeout = server.PingTimeout;
             Init();
             RunProcces();
 
@@ -395,7 +406,12 @@ namespace EMI
         {
             InputStack = new InputStackBuffer(64, 134217728);
             RPCReturn = new ConcurrentDictionary<int, RCWaitHandle>();
-            MyNetworkClient.Disconnected += LowDisconnect;
+            var run = CancellationRun;
+            _onTransportDisconnect = error =>
+            {
+                if (ReferenceEquals(run, CancellationRun)) LowDisconnect(error);
+            };
+            MyNetworkClient.Disconnected += _onTransportDisconnect;
         }
 
         /// <summary>
@@ -405,6 +421,13 @@ namespace EMI
         /// <param name="token">токен отмены задачи</param>
         /// <returns>было ли произведено подключение</returns>
         public async Task<bool> Connect(string address, CancellationToken token)
+        {
+            if (Interlocked.Exchange(ref _connecting, 1) != 0) throw new AlreadyException("Connect in progress");
+            try { return await ConnectCore(address, token).ConfigureAwait(false); }
+            finally { Volatile.Write(ref _connecting, 0); }
+        }
+
+        private async Task<bool> ConnectCore(string address, CancellationToken token)
         {
             Logger.Log(this, Messages.ConnectBegin, IsConnect, IsServerSide);
 
@@ -419,13 +442,22 @@ namespace EMI
                 throw new Exception(Messages.PossibleReconnect.Message);
             }
 
-            CancellationRun = new CancellationTokenSource();
+            if (_hasAttemptedConnect)
+            {
+                DoCancellationRun();
+                MyNetworkClient.Disconnected -= _onTransportDisconnect;
+                CancellationRun = new CancellationTokenSource();
+                MyNetworkClient = _service.GetNewClient();
+                Init();
+            }
+            _hasAttemptedConnect = true;
 
             // Авто-путь: если шифрование включено, а стратегия не задана — RSA уровня 2
             // (доверяет ключу из handshake: защита от прослушки, не от MITM).
             if (_middlewares == null && UseEncryption && KeyExchange == null)
                 KeyExchange = Network.RsaKeyExchange.CreateClient();
 
+            if (MyNetworkClient is IReceiveSizeLimit limited) limited.MaxPacketSize = MaxPacketAcceptSize;
             var status = await MyNetworkClient.Connect(address, token).ConfigureAwait(false);
 
 
@@ -443,39 +475,37 @@ namespace EMI
 
             if (status == true)
             {
-                // Ручные middleware — прямая обёртка без handshake (пользователь координирует ключ сам).
-                if (_middlewares != null && _middlewares.Length > 0)
-                {
-                    MyNetworkClient = new MiddlewareNetworkClient(MyNetworkClient, _middlewares);
-                }
-                // Авто-путь: договариваемся о флагах + обмене ключами (v3, ключ не идёт открытым текстом).
-                else if (UseCompression || (KeyExchange != null && KeyExchange.ProducesKey))
-                {
-                    var result = await MiddlewareNetworkClient.PerformClientHandshake(
-                        MyNetworkClient, UseCompression, KeyExchange, token).ConfigureAwait(false);
-
-                    if (result.Error != null)
-                    {
-                        Logger.Log(this, Messages.ConnectCanceled);
-                        MyNetworkClient.Disconnect(result.Error);
-                        DoCancellationRun();
-                        throw new InvalidOperationException(result.Error);
-                    }
-
-                    if (result.Middlewares != null && result.Middlewares.Length > 0)
-                    {
-                        _middlewares = result.Middlewares;
-                        MyNetworkClient = new MiddlewareNetworkClient(MyNetworkClient, _middlewares);
-                    }
-                }
-
-                // EMI-уровневый handshake: версия протокола + версия игры + возможности.
-                // Безусловный (в т.ч. без middleware) — идёт поверх согласованной цепочки, до RPC.
+                using var hsCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                if (HandshakeTimeout > TimeSpan.Zero) hsCts.CancelAfter(HandshakeTimeout);
                 try
                 {
-                    using var hsCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    if (HandshakeTimeout > TimeSpan.Zero)
-                        hsCts.CancelAfter(HandshakeTimeout);
+                    // Ручная цепочка может содержать шаблон AES с общим секретом.
+                    if (_middlewares != null && _middlewares.Length > 0)
+                    {
+                        MyNetworkClient = await MiddlewareNetworkClient.FromManualChain(MyNetworkClient, _middlewares, false, hsCts.Token).ConfigureAwait(false);
+                    }
+                    // Авто-путь: договариваемся о флагах + обмене ключами.
+                    else if (UseCompression || (KeyExchange != null && KeyExchange.ProducesKey))
+                    {
+                        var middleware = await MiddlewareNetworkClient.PerformClientHandshake(
+                            MyNetworkClient, UseCompression, KeyExchange, hsCts.Token).ConfigureAwait(false);
+
+                        if (middleware.Error != null)
+                        {
+                            Logger.Log(this, Messages.ConnectCanceled);
+                            MyNetworkClient.Disconnect("Middleware handshake rejected");
+                            DoCancellationRun();
+                            throw new InvalidOperationException(middleware.Error);
+                        }
+
+                        if (middleware.Middlewares != null && middleware.Middlewares.Length > 0)
+                        {
+                            MyNetworkClient = MiddlewareNetworkClient.FromHandshake(MyNetworkClient, middleware.Middlewares);
+                        }
+                    }
+
+                    // EMI-уровневый handshake: версия протокола + версия игры + возможности.
+                    // Безусловный (в т.ч. без middleware) — идёт поверх согласованной цепочки, до RPC.
                     var result = await EMIHandshake.PerformClient(
                         MyNetworkClient, BuildHandshakeConfig(), hsCts.Token).ConfigureAwait(false);
                     NegotiatedCapabilities = result.Negotiated;
@@ -487,7 +517,7 @@ namespace EMI
                     DoCancellationRun();
                     throw new EMIHandshakeException(HandshakeRejectReason.Timeout, "EMI handshake timed out");
                 }
-                catch (EMIHandshakeException)
+                catch (Exception)
                 {
                     MyNetworkClient.Disconnect("EMI handshake rejected");
                     DoCancellationRun();
@@ -520,6 +550,63 @@ namespace EMI
             };
         }
 
+        private readonly ConcurrentQueue<(INGCArray Data, bool Guaranteed, int Size)> _forwardQueue = new ConcurrentQueue<(INGCArray, bool, int)>();
+        private long _forwardQueuedBytes;
+        private int _forwardPumping;
+
+        /// <summary>
+        /// [Сервер] Предел байт в очереди пересылки (RPC Forwarding) к этому клиенту.
+        /// При переполнении негарантированные сообщения отбрасываются, а на гарантированном
+        /// клиент отключается: он не успевает принимать, а терять гарантированное нельзя.
+        /// </summary>
+        public long MaxForwardQueueBytes { get; set; } = 16L * 1024 * 1024;
+
+        /// <summary>Ставит пересылаемое сообщение в очередь отправки этому клиенту (порядок сохраняется).</summary>
+        internal void EnqueueForward(byte[] source, int offset, int length, bool guaranteed)
+        {
+            if (!IsConnect) return;
+            int size = length + 1;
+            if (Interlocked.Add(ref _forwardQueuedBytes, size) > MaxForwardQueueBytes)
+            {
+                Interlocked.Add(ref _forwardQueuedBytes, -size);
+                if (guaranteed) Disconnect("Forwarding queue overflow");
+                return;
+            }
+            var data = new NGCArray(size);
+            data.Bytes[0] = (byte)PacketType.RPC_Simple;
+            Buffer.BlockCopy(source, offset, data.Bytes, 1, length);
+            _forwardQueue.Enqueue((data, guaranteed, size));
+            if (Interlocked.CompareExchange(ref _forwardPumping, 1, 0) == 0)
+                _ = Task.Run(PumpForward);
+        }
+
+        private async Task PumpForward()
+        {
+            while (true)
+            {
+                while (_forwardQueue.TryDequeue(out var item))
+                {
+                    try
+                    {
+                        if (IsConnect)
+                            await MyNetworkClient.Send(item.Data, item.Guaranteed, CancellationRun.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception e)
+                    {
+                        if (IsConnect) Logger.LogWarning("Forwarding send failed: " + e.Message);
+                    }
+                    finally
+                    {
+                        Interlocked.Add(ref _forwardQueuedBytes, -item.Size);
+                        item.Data.Dispose();
+                    }
+                }
+                Volatile.Write(ref _forwardPumping, 0);
+                // Кто-то мог поставить сообщение между последним TryDequeue и сбросом флага.
+                if (_forwardQueue.IsEmpty || Interlocked.CompareExchange(ref _forwardPumping, 1, 0) != 0) return;
+            }
+        }
+
         /// <summary>
         /// Закрывает соединение
         /// </summary>
@@ -531,10 +618,9 @@ namespace EMI
             if (!IsConnect)
             {
                 Logger.Log(this, Messages.AlreadyDisconnected);
-                throw new AlreadyException(Messages.AlreadyDisconnected.Message);
+                return;
             }
             MyNetworkClient.Disconnect(user_error);
-            //DoCancellationRun();
         }
 
         /// <summary>
@@ -544,8 +630,8 @@ namespace EMI
         private void LowDisconnect(string error)
         {
             Logger.Log(this, Messages.LowDisconnectError, error);
-            Disconnected?.Invoke(error);
             DoCancellationRun();
+            Disconnected?.Invoke(error);
         }
 
         /// <summary>
@@ -553,40 +639,11 @@ namespace EMI
         /// </summary>
         private void DoCancellationRun()
         {
-            try
-            {
-                CancellationRun.Cancel();
-                CancellationRun.Dispose();
-                CancellationRun = new CancellationTokenSource();
-                //var cr = CancellationRun;
-                //CancellationRun = null;
-                //cr.Cancel();
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        await Task.Delay(5000).ConfigureAwait(false);
-                        //cr.Dispose();
-                    }
-                    catch (Exception e)
-                    {
-                        Logger.Log(this, Messages.DoCancellationError, e.ToString());
-                    }
-                });
-            }
-            finally
-            {
-                //сброс компонентов для реиспользования клиента
-                if (!IsServerSide)
-                {
-                    RPCReturn.Clear();
-                }
-                // Освобождаем удержанные упорядоченные пакеты (если были).
-                var buffers = _reorderBuffers;
-                if (buffers != null)
-                    foreach (var b in buffers.Values)
-                        b.Clear();
-            }
+            CancellationRun.Cancel();
+            var buffers = Interlocked.Exchange(ref _reorderBuffers, null);
+            if (buffers != null)
+                foreach (var buffer in buffers.Values) buffer.Clear();
+            _sendSeq = null;
         }
 
         /// <summary>
@@ -594,11 +651,11 @@ namespace EMI
         /// </summary>
         private void RunProcces()
         {
-            TaskLongFactory.StartNew(() =>
-            {
-                _ = RunProcessAccept(CancellationRun.Token);
-            });
-            RunProccesPing(CancellationRun.Token);
+            var token = CancellationRun.Token;
+            var transport = MyNetworkClient;
+            var input = InputStack;
+            _ = Task.Run(() => RunProcessAccept(transport, input, token));
+            RunProccesPing(token);
         }
 
         /// <summary>
@@ -640,7 +697,7 @@ namespace EMI
                     {
                         Logger.Log(this, Messages.PingError, e.ToString());
 
-                        MyNetworkClient.Disconnect(Messages.PingError.Format(e.ToString()));
+                        MyNetworkClient.Disconnect("Ping failed");
                         if (IsServerSide)
                             lock (Server)
                                 Server.PingSend -= pingTask;
@@ -651,14 +708,18 @@ namespace EMI
                 if (IsServerSide)
                 {
                     lock (Server)
+                    {
+                        if (token.IsCancellationRequested) return;
                         Server.PingSend += pingTask;
+                    }
+                    token.Register(() => { lock (Server) Server.PingSend -= pingTask; });
                 }
                 else
                 {
                     while (!token.IsCancellationRequested)
                     {
                         await Task.Delay(_PingPollingInterval).ConfigureAwait(false);
-                        pingTask();
+                        if (!token.IsCancellationRequested) pingTask();
                     }
                     Logger.Log(this, Messages.PingStopped);
                 }
@@ -668,41 +729,36 @@ namespace EMI
         /// <summary>
         /// Основной процесс обработки входящих пакетов
         /// </summary>
+        /// <param name="transport">Транспорт этой сессии.</param>
+        /// <param name="input">Бюджет входящих буферов этой сессии.</param>
         /// <param name="token"></param>
         /// <returns></returns>
-        private async Task RunProcessAccept(CancellationToken token)
+        private async Task RunProcessAccept(INetworkClient transport, InputStackBuffer input, CancellationToken token)
         {
             Logger.Log(this, Messages.AcceptStart);
-
-            async Task process()
-            {
-                try
-                {
-                    await ProccesAccept(token).ConfigureAwait(false);
-                }
-                catch (Exception e)
-                {
-                    Logger.Log(this, Messages.AcceptPacketError, e.ToString());
-                    MyNetworkClient.Disconnect(Messages.AcceptPacketError.Format(e.ToString()));
-                }
-            }
 
             try
             {
                 while (!token.IsCancellationRequested)
                 {
-                    var packet = await MyNetworkClient.AcceptPacket(MaxPacketAcceptSize, token);
+                    var packet = await transport.AcceptPacket(MaxPacketAcceptSize, token).ConfigureAwait(false);
                     if (packet.IsEmpty())
+                    {
+                        packet?.Dispose();
+                        if (!token.IsCancellationRequested) transport.Disconnect("Connection closed");
                         break;
+                    }
 
-                    await InputStack.Push(packet, token).ConfigureAwait(false);
-                    _ = Task.Run(() => process());
+                    var handle = await input.Retain(packet, token).ConfigureAwait(false);
+                    await ProccesAccept(handle, token).ConfigureAwait(false);
                 }
                 Logger.Log(this, Messages.AcceptStopped);
             }
             catch (Exception e)
             {
+                if (token.IsCancellationRequested) return;
                 Logger.Log(this, Messages.AcceptPacketError, e.ToString());
+                transport.Disconnect("Receive failed");
             }
         }
 
@@ -711,20 +767,16 @@ namespace EMI
         /// </summary>
         /// <param name="token">токен отмены</param>
         /// <returns></returns>
-        private async Task ProccesAccept(CancellationToken token)
+        /// <param name="ArrayHandle">Входной пакет.</param>
+        private async Task ProccesAccept(InputStackBuffer.Handle ArrayHandle, CancellationToken token)
         {
-            if (token.IsCancellationRequested)
-                return;
-
-            var ArrayHandle = await InputStack.Pop(token);
-            // Владение хендлом может быть передано диспетчеру (для RPC-веток): тогда его освободит
-            // замыкание после funcs.Invoke, а не этот finally. Struct-хендл диспозится ровно один раз.
             bool handleTransferred = false;
             try
             {
                 if (token.IsCancellationRequested || ArrayHandle.Buffer.IsEmpty())
                     return;
                 var array = ArrayHandle.Buffer;
+                if ((uint)array.Offset >= (uint)array.Length) throw new InvalidOperationException("Missing EMI packet type");
                 PacketType packetType = (PacketType)array.Bytes[array.Offset];
                 //Debug.WriteLine("accept => " + packetType);
                 array.Offset += 1;
@@ -740,6 +792,11 @@ namespace EMI
                     }
                     if (rlResult == RateLimitResult.SoftDrop)
                     {
+                        if (packetType == PacketType.RPC_Ordered)
+                        {
+                            DPack.DOrderHeader.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), out var channel, out var seq);
+                            AcceptOrdered(channel, seq, default);
+                        }
                         Logger.Log(this, Messages.RateLimitSoftDrop, _rateLimiter.SoftDropCount);
                         return;
                     }
@@ -751,11 +808,13 @@ namespace EMI
                 switch (packetType)
                 {
                     case PacketType.Ping_Send:
+                        if (array.Length - array.Offset != DPack.sizeof_DPing) throw new InvalidOperationException("Invalid ping size");
                         array.Bytes[array.Offset - 1] = (byte)PacketType.Ping_Receive;
+                        array.Offset--;
                         await MyNetworkClient.Send(array, true, token).ConfigureAwait(false);
                         break;
                     case PacketType.Ping_Receive:
-                        DPack.DPing.UnPack(array.Bytes, array.Offset, out var time);
+                        DPack.DPing.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), out var time);
                         Ping = TickTime.Now - time;
                         break;
                     case PacketType.RPC_Simple:
@@ -776,49 +835,16 @@ namespace EMI
                         {
                             // Снимаем упорядочивающую часть заголовка (channel+seq); methodId прочитает
                             // DispatchRPCRun уже из reorder-буфера. Владение хендлом уходит в буфер.
-                            DPack.DOrderHeader.UnPack(array.Bytes, array.Offset, out var orderChannel, out var seq);
+                            DPack.DOrderHeader.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), out var orderChannel, out var seq);
                             array.Offset += DPack.sizeof_DOrderHeader;
+                            if (array.Length - array.Offset < DPack.sizeof_DRPC) throw new InvalidOperationException("Incomplete ordered RPC header");
                             AcceptOrdered(orderChannel, seq, ArrayHandle);
                             handleTransferred = true;
                         }
                         break;
                     case PacketType.RPC_Returned:
-                        {
-                            // Распаковываем callId (не methodId)
-                            DPack.DRPCReturned.UnPack(array.Bytes, array.Offset, out var callId);
-                            array.Offset += DPack.sizeof_DRPCReturned;
-
-                            RCWaitHandle handle;
-
-                            // Short window to handle race where RPC_Returned arrives before TryAdd.
-                            // On timeout: silently drop the stale packet — do NOT disconnect.
-                            var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                            while (!RPCReturn.TryGetValue(callId, out handle))
-                            {
-                                if (token.IsCancellationRequested)
-                                {
-                                    source.Dispose();
-                                    return; // connection closing — nothing to do
-                                }
-                                if (source.IsCancellationRequested)
-                                {
-                                    Logger.Log(this, Messages.RPCReturnNotFound); // warn only, do NOT disconnect
-                                    source.Dispose();
-                                    return; // stale/unknown callId — drop packet, keep connection alive
-                                }
-                                await Task.Delay(1).ConfigureAwait(false);
-                            }
-
-                            source.Dispose();
-
-                            RPCReturn.TryRemove(callId, out _);
-                            // Копируем данные ответа, так как array будет возвращён в пул
-                            int dataLength = array.Length - array.Offset;
-                            byte[] resultBytes = new byte[dataLength];
-                            System.Array.Copy(array.Bytes, array.Offset, resultBytes, 0, dataLength);
-                            handle.ResultData = new EasyArray(resultBytes);
-                            handle.Semaphore.Release();
-                        }
+                    case PacketType.RPC_Failed:
+                        CompleteReturn(array, packetType == PacketType.RPC_Failed);
                         break;
                     case PacketType.RPC_Forwarding:
                         if (!IsServerSide)
@@ -829,7 +855,7 @@ namespace EMI
                         else
                         {
                             //*при RPC_Forwarding отправляется сообщение на сервер содержащие флаг - гарантированное ли было сообщение, а после она рассылается как обычное сообщение*//
-                            DPack.DForwarding.UnPack(array.Bytes, array.Offset, out var guarant, out var id);
+                            DPack.DForwarding.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), out var guarant, out var id);
                             array.Offset++;
                             var forwardingInfo = RPC.TryGetRegisteredForwarding(id);
 
@@ -840,20 +866,12 @@ namespace EMI
 
                             if (forwardingInfo != null)
                             {
+                                // Не ждём отправку: у каждого получателя своя очередь, иначе один медленный
+                                // получатель останавливал бы приём от отправителя.
                                 var clients = forwardingInfo(this);
-                                using (var arraySend = new NGCArray(array.Length - 1))
-                                {
-                                    arraySend.Bytes[0] = (byte)PacketType.RPC_Simple;
-                                    Buffer.BlockCopy(array.Bytes, array.Offset, arraySend.Bytes, 1, arraySend.Length - 1);
-
-                                    for (int i = 0; i < clients.Length; i++)
-                                    {
-                                        if (clients[i] != null && clients[i].IsConnect)
-                                        {
-                                            await clients[i].MyNetworkClient.Send(arraySend, guarant, token).ConfigureAwait(false);
-                                        }
-                                    }
-                                }
+                                int payload = array.Length - array.Offset;
+                                for (int i = 0; i < clients.Length; i++)
+                                    clients[i]?.EnqueueForward(array.Bytes, array.Offset, payload, guarant);
                             }
                             else
                             {
@@ -884,19 +902,20 @@ namespace EMI
         /// <param name="needReturn">true для RPC_Return (нужно отправить результат)</param>
         /// <param name="handle">хендл входного буфера; владение переходит сюда</param>
         /// <param name="token">токен отмены</param>
-        private void DispatchRPCRun(bool needReturn, InputStackBuffer.Handle handle, CancellationToken token)
+        /// <param name="ordered">Preserve handler start order on the default dispatcher.</param>
+        private void DispatchRPCRun(bool needReturn, InputStackBuffer.Handle handle, CancellationToken token, bool ordered = false)
         {
             var array = handle.Buffer;
             long methodId;
             int callId = 0;
             if (needReturn)
             {
-                DPack.DRPCReturn.UnPack(array.Bytes, array.Offset, out methodId, out callId);
+                DPack.DRPCReturn.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), out methodId, out callId);
                 array.Offset += DPack.sizeof_DRPCReturn;
             }
             else
             {
-                DPack.DRPC.UnPack(array.Bytes, array.Offset, out methodId);
+                DPack.DRPC.UnPack(array.Bytes.AsSpan(array.Offset, array.Length - array.Offset), out methodId);
                 array.Offset += sizeof(long);
             }
 
@@ -905,6 +924,7 @@ namespace EMI
             {
                 // Незарегистрированный метод — дальше диспетчер не гоняем, буфер освобождаем сразу.
                 handle.Dispose();
+                if (needReturn) _ = SendReturn(FailureResponse(callId), token);
                 string methodInfo = RPC.GetMethodInfo(methodId);
                 Logger.Log(this, Messages.RPCNotFound, methodId, methodInfo);
 #if DEBUG
@@ -919,7 +939,11 @@ namespace EMI
             // Диспетчеризуем async-единицу работы. Для sync-хендлеров ValueTask завершён синхронно
             // (сквозной проход без приостановки); для async-хендлеров продолжение вернётся туда,
             // куда его направит SynchronizationContext активного диспетчера (см. PumpDispatcher).
-            _dispatcher.Post(() => _ = InvokeAndRespond(funcs, array, handle, needReturn, capturedCallId, token));
+            void Invoke() => _ = InvokeAndRespond(funcs, array, handle, needReturn, capturedCallId, token);
+            if (_dispatcher is PumpDispatcher pump) pump.Post(Invoke, handle.Dispose);
+            else if (ordered && _dispatcher is ThreadPoolDispatcher)
+                _orderedWorker.StartNew(Invoke);
+            else _dispatcher.Post(Invoke);
         }
 
         /// <summary>
@@ -932,9 +956,11 @@ namespace EMI
             RPC.MicroFunc funcs, INGCArray array, InputStackBuffer.Handle handle,
             bool needReturn, int callId, CancellationToken token)
         {
+            var previousCaller = CurrentCaller;
             INGCArray sendArray = null;
             try
             {
+                if (token.IsCancellationRequested) return;
                 CurrentCaller = this; // серверные хендлеры видят вызвавшего клиента
                 IRPCReturn @return = await funcs.Invoke(array).ConfigureAwait(true);
 
@@ -958,10 +984,11 @@ namespace EMI
                 // Ошибка распаковки/обработки не должна ронять приёмный цикл или глушиться пулом.
                 Logger.Log(this, Messages.AcceptPacketError, e.ToString());
                 sendArray?.Dispose();
-                sendArray = null;
+                sendArray = needReturn ? FailureResponse(callId) : null;
             }
             finally
             {
+                CurrentCaller = previousCaller;
                 handle.Dispose(); // входной буфер после Invoke + упаковки больше не нужен
             }
 
@@ -977,6 +1004,7 @@ namespace EMI
         {
             try
             {
+                token.ThrowIfCancellationRequested();
                 await MyNetworkClient.Send(sendArray, true, token).ConfigureAwait(false);
             }
             catch (Exception e)
@@ -998,7 +1026,9 @@ namespace EMI
             return type == PacketType.RPC_Simple
                 || type == PacketType.RPC_Return
                 || type == PacketType.RPC_Forwarding
-                || type == PacketType.RPC_Ordered;
+                || type == PacketType.RPC_Ordered
+                || type == PacketType.RPC_Returned
+                || type == PacketType.RPC_Failed;
         }
 
         /// <summary>

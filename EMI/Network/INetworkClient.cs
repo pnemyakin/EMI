@@ -16,6 +16,13 @@ namespace EMI.Network
     * Disconnect по возможности должен собеседнику сообщать об отключении
     * Send игнорирует свойство offset массива и начинает с нуля
     */
+    /// <summary>Maximum logical message size for transports which buffer data before AcceptPacket.</summary>
+    public interface IReceiveSizeLimit
+    {
+        /// <summary>Maximum number of bytes in a reassembled message.</summary>
+        int MaxPacketSize { get; set; }
+    }
+
     /// <summary>
     /// Делегат для INetworkClient - вызывается когда клиент был отключен
     /// </summary>
