@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
 
 namespace EMI.Network
 {
@@ -44,6 +46,20 @@ namespace EMI.Network
                     break;
             }
             return new IPEndPoint(ip, ushort.Parse(parts[1].Trim()));
+        }
+
+        /// <summary>
+        /// Готовит слушающий сокет к bind. В режиме dualany на Windows сокет занимает порт
+        /// исключительно: без SO_EXCLUSIVEADDRUSE Windows даёт другому сокету (IPv4 или IPv6)
+        /// привязаться к тому же порту, и все пакеты уходят ему, а не серверу.
+        /// </summary>
+        public static void PrepareListen(Socket socket, bool dualMode)
+        {
+            if (!dualMode)
+                return;
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                socket.ExclusiveAddressUse = true;
+            socket.DualMode = true;
         }
 
         public static string FormatRemote(IPEndPoint endpoint)

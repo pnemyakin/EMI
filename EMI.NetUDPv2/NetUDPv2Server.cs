@@ -57,8 +57,7 @@ namespace EMI.NetUDPv2
                 var socket = new UdpClient(endpoint.AddressFamily);
                 try
                 {
-                    if (dualMode)
-                        socket.Client.DualMode = true;
+                    SocketEndpoint.PrepareListen(socket.Client, dualMode);
                     socket.Client.Bind(endpoint);
                     socket.Client.ReceiveBufferSize = V2Constants.SocketBufferSize;
                     socket.Client.SendBufferSize = V2Constants.SocketBufferSize;

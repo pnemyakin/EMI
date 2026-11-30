@@ -33,8 +33,7 @@ namespace EMI.Network.NetTCPV3
                 var listener = new TcpListener(endpoint);
                 try
                 {
-                    if (dualMode)
-                        listener.Server.DualMode = true;
+                    SocketEndpoint.PrepareListen(listener.Server, dualMode);
                     listener.Start();
                 }
                 catch { listener.Stop(); throw; }

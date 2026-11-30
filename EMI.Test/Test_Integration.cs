@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using EMI.Indicators;
@@ -189,6 +191,15 @@ namespace EMI.Test
             server.Start($"dualany#{port}");
             try
             {
+                // Никто другой не займёт этот порт ни по IPv4, ни по IPv6 (на Windows без
+                // SO_EXCLUSIVEADDRUSE чужой сокет привязывался и забирал все пакеты сервера).
+                var kind = transport == "NetTCPV3" ? (SocketType.Stream, ProtocolType.Tcp) : (SocketType.Dgram, ProtocolType.Udp);
+                foreach (var any in new[] { IPAddress.Any, IPAddress.IPv6Any })
+                {
+                    using var intruder = new Socket(any.AddressFamily, kind.Item1, kind.Item2);
+                    Assert.ThrowsException<SocketException>(() => intruder.Bind(new IPEndPoint(any, port)), $"{any.AddressFamily} intruder bound port {port}");
+                }
+
                 var connected = await Task.WhenAll(v4.Connect($"127.0.0.1#{port}", deadline.Token),
                                                    v6.Connect($"::1#{port}", deadline.Token));
                 CollectionAssert.AreEqual(new[] { true, true }, connected);
