@@ -262,7 +262,7 @@ namespace EMI.NetUDPv2
 
             try
             {
-                var ep = V2Utilities.ParseIPAddress(address);
+                var ep = SocketEndpoint.ParseRemote(address);
                 _socket = new UdpClient(ep.AddressFamily);
                 _socket.Client.ReceiveBufferSize = V2Constants.SocketBufferSize;
                 _socket.Client.SendBufferSize = V2Constants.SocketBufferSize;
@@ -1601,7 +1601,7 @@ namespace EMI.NetUDPv2
         {
             try
             {
-                return $"{_remoteEndPoint.Address}#{_remoteEndPoint.Port}";
+                return SocketEndpoint.FormatRemote(_remoteEndPoint);
             }
             catch
             {

@@ -53,27 +53,39 @@ namespace EMI.NetUDPv2
                 if (_socket != null)
                     throw new AlreadyException();
 
-                var ep = V2Utilities.ParseIPAddress(address);
-                _socket = new UdpClient(ep);
-                _socket.Client.ReceiveBufferSize = V2Constants.SocketBufferSize;
-                _socket.Client.SendBufferSize = V2Constants.SocketBufferSize;
-
-                // Windows: отключаем SIO_UDP_CONNRESET — иначе ICMP "Port Unreachable"
-                // от мёртвого клиента вызывает SocketException в ReceiveAsync(),
-                // что убивает весь серверный receive loop.
-                if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
-                    System.Runtime.InteropServices.OSPlatform.Windows))
+                var endpoint = SocketEndpoint.ParseListen(address, out bool dualMode);
+                var socket = new UdpClient(endpoint.AddressFamily);
+                try
                 {
-                    const uint IOC_IN = 0x80000000;
-                    const uint IOC_VENDOR = 0x18000000;
-                    const uint SIO_UDP_CONNRESET = IOC_IN | IOC_VENDOR | 12;
-                    _socket.Client.IOControl(unchecked((int)SIO_UDP_CONNRESET), new byte[] { 0 }, null);
+                    if (dualMode)
+                        socket.Client.DualMode = true;
+                    socket.Client.Bind(endpoint);
+                    socket.Client.ReceiveBufferSize = V2Constants.SocketBufferSize;
+                    socket.Client.SendBufferSize = V2Constants.SocketBufferSize;
+
+                    // Windows: отключаем SIO_UDP_CONNRESET — иначе ICMP "Port Unreachable"
+                    // от мёртвого клиента вызывает SocketException в ReceiveAsync(),
+                    // что убивает весь серверный receive loop.
+                    if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
+                        System.Runtime.InteropServices.OSPlatform.Windows))
+                    {
+                        const uint IOC_IN = 0x80000000;
+                        const uint IOC_VENDOR = 0x18000000;
+                        const uint SIO_UDP_CONNRESET = IOC_IN | IOC_VENDOR | 12;
+                        socket.Client.IOControl(unchecked((int)SIO_UDP_CONNRESET), new byte[] { 0 }, null);
+                    }
+
+                    RandomNumberGenerator.Fill(_cookieKey);
+                    _acceptedClients = Channel.CreateBounded<NetUDPv2Client>(128);
+                    _cts = new CancellationTokenSource();
+                }
+                catch
+                {
+                    socket.Dispose();
+                    throw;
                 }
 
-                RandomNumberGenerator.Fill(_cookieKey);
-                _acceptedClients = Channel.CreateBounded<NetUDPv2Client>(128);
-                _cts = new CancellationTokenSource();
-
+                _socket = socket;
                 _ = ReceiveLoop(_socket, _cts.Token);
             }
         }

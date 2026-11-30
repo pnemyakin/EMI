@@ -105,14 +105,14 @@ namespace Test.NetUDPv2
         public void Server_DistinguishesLinkLocalEndpointsByScope()
         {
             var server = new NetUDPv2Server();
-            var first = V2Utilities.ParseIPAddress("fe80::1%3#9000");
-            var otherInterface = V2Utilities.ParseIPAddress("fe80::1%4#9000");
+            var first = SocketEndpoint.ParseRemote("fe80::1%3#9000");
+            var otherInterface = SocketEndpoint.ParseRemote("fe80::1%4#9000");
             var client = new NetUDPv2Client();
             server.Clients.Add(first, client);
 
             server.RemoveClient(client, otherInterface);
             Assert.AreEqual(1, server.Clients.Count);
-            server.RemoveClient(client, V2Utilities.ParseIPAddress("fe80::1%3#9000"));
+            server.RemoveClient(client, SocketEndpoint.ParseRemote("fe80::1%3#9000"));
             Assert.AreEqual(0, server.Clients.Count);
         }
 

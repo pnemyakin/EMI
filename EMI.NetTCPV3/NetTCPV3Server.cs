@@ -29,8 +29,14 @@ namespace EMI.Network.NetTCPV3
             {
                 if (TcpListener != null)
                     throw new AlreadyException();
-                var listener = new TcpListener(Utilities.ParseIPAddress(address));
-                try { listener.Start(); }
+                var endpoint = SocketEndpoint.ParseListen(address, out bool dualMode);
+                var listener = new TcpListener(endpoint);
+                try
+                {
+                    if (dualMode)
+                        listener.Server.DualMode = true;
+                    listener.Start();
+                }
                 catch { listener.Stop(); throw; }
                 TcpListener = listener;
             }

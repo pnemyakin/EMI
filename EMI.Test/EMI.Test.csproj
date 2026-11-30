@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EMI\EMI.csproj" />
+    <ProjectReference Include="..\EMI.NetUDPv2\EMI.NetUDPv2.csproj" />
     <ProjectReference Include="..\EMI.NetTCPV3\EMI.NetTCPV3.csproj" />
   </ItemGroup>
 

@@ -216,10 +216,10 @@ namespace EMI.Network.NetTCPV3
             }
             else
             {
+                var ep = SocketEndpoint.ParseRemote(address);
                 TcpClient = new TcpClient();
                 Init();
 
-                var ep = Utilities.ParseIPAddress(address);
                 var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var connectThread = new Thread(() =>
                 {
@@ -587,7 +587,7 @@ namespace EMI.Network.NetTCPV3
             try
             {
                 var addr = TcpClient.Client.RemoteEndPoint as IPEndPoint;
-                return $"{addr.Address}#{addr.Port}";
+                return SocketEndpoint.FormatRemote(addr);
             }
             catch
             {

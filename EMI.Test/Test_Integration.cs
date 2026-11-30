@@ -169,6 +169,51 @@ namespace EMI.Test
             finally { resume.Set(); first.Disconnect(); second.Disconnect(); server.Stop(); }
         }
 
+        [DataTestMethod]
+        [DataRow("NetTCPV3")]
+        [DataRow("NetUDPv2")]
+        [Timeout(20000)]
+        public async Task DualAny_ServesIPv4AndIPv6OnOnePort(string transport)
+        {
+            if (!System.Net.Sockets.Socket.OSSupportsIPv4 || !System.Net.Sockets.Socket.OSSupportsIPv6)
+                Assert.Inconclusive("Both IPv4 and IPv6 are required.");
+
+            INetworkService service = transport == "NetTCPV3" ? NetTCPV3Service.Service : NetUDPv2.NetUDPv2Service.Service;
+            var server = new Server(service) { UseEncryption = true };
+            var v4 = new Client(service) { UseEncryption = true };
+            var v6 = new Client(service) { UseEncryption = true };
+            var echo = new Indicator.FuncOut<string, string>("DualStackEcho");
+            server.RPC.RegisterMethod<string, string>(value => value, echo);
+            int port = GetPort();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            server.Start($"dualany#{port}");
+            try
+            {
+                var connected = await Task.WhenAll(v4.Connect($"127.0.0.1#{port}", deadline.Token),
+                                                   v6.Connect($"::1#{port}", deadline.Token));
+                CollectionAssert.AreEqual(new[] { true, true }, connected);
+                var first = await server.Accept().WaitAsync(deadline.Token);
+                var second = await server.Accept().WaitAsync(deadline.Token);
+                CollectionAssert.AreEquivalent(new[] { "127.0.0.1", "::1" },
+                    new[] { first.RemoteAddress.Split('#')[0], second.RemoteAddress.Split('#')[0] });
+
+                string fromV4 = new string('4', 8192);
+                string fromV6 = new string('6', 8193);
+                var replies = await Task.WhenAll(echo.RCall(fromV4, v4, RCType.ReturnWait, deadline.Token),
+                                                 echo.RCall(fromV6, v6, RCType.ReturnWait, deadline.Token));
+                CollectionAssert.AreEqual(new[] { fromV4, fromV6 }, replies);
+
+                v4.Disconnect();
+                Assert.AreEqual("still connected", await echo.RCall("still connected", v6, RCType.ReturnWait, deadline.Token));
+            }
+            finally
+            {
+                if (v4.IsConnect) v4.Disconnect();
+                if (v6.IsConnect) v6.Disconnect();
+                server.Stop();
+            }
+        }
+
         #region Connect / Disconnect
 
         [TestMethod("Интеграция: подключение и отключение")]

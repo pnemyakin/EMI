@@ -20,6 +20,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\SocketEndpoint.cs" Link="SocketEndpoint.cs" />
     <ProjectReference Include="..\EMI\EMI.csproj" />
   </ItemGroup>
 
