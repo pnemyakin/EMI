@@ -10,7 +10,7 @@
 Server(INetworkService service)
 ```
 
-Принимает реализацию транспорта. Стандартные: `NetTCPV3Service.Service`, `NetUDPService.Service`.
+Принимает транспортный сервис. Для TCP используйте `NetTCPV3Service.Service`, для UDP — `NetUDPv2Service.Service`.
 
 ### Свойства
 
@@ -72,8 +72,8 @@ Client(INetworkService service)
 | `PingTimeout` | `TimeSpan` | Таймаут отключения при отсутствии ответа (по умолчанию 1 минута) |
 | `PingPollingInterval` | `TimeSpan` | Интервал отправки ping (по умолчанию 15 секунд) |
 | `MaxPacketAcceptSize` | `int` | Максимальный размер входящего пакета в байтах (по умолчанию 64 МиБ) |
-| `SendByteSpeed` | `double` | Скорость отправки (байт/сек) |
-| `DeliveredRate` | `double` | Доля доставленных пакетов (0.0 .. 1.0) |
+| `SendByteSpeed` | `int` | Скорость отправки (байт/сек) |
+| `DeliveredRate` | `float` | Доля успешной доставки по оценке транспорта (0.0 .. 1.0) |
 | `RemoteAddress` | `string` | Адрес удалённой стороны |
 | `LocalRPC` | `RPC` | Локальный реестр RPC (методы только этого клиента) |
 | `RPC` | `RPC` | Общий реестр RPC (на сервере равен `Server.RPC`, на клиенте равен `LocalRPC`) |
@@ -95,7 +95,7 @@ Client(INetworkService service)
 
 | Метод | Описание |
 |---|---|
-| `Connect(string address, CancellationToken token)` : `Task<bool>` | Подключение к серверу. После транспортного соединения выполняет EMI-handshake (версия библиотеки + версия игры + возможности). При несовместимости **бросает `EMIHandshakeException`** и рвёт соединение |
+| `Connect(string address, CancellationToken token)` : `Task<bool>` | Возвращает `true` после успешного подключения и согласования. Если транспорт вернул `false`, метод также возвращает `false`. При несовместимости версий или возможностей EMI бросает `EMIHandshakeException` |
 | `SetOrderedChannel(long methodId, byte channel)` : `void` | Включить строгую очерёдность для конкретного метода на заданном канале (точечный режим). Методы одного канала упорядочены относительно друг друга; разные каналы независимы |
 | `Disconnect(string reason)` | Отключение с указанием причины |
 
@@ -348,12 +348,15 @@ in-memory очереди в тестах), а не только для Steam. П
 Интерфейс для пользовательских middleware.
 
 ```csharp
+using EMI.NGC;
+
 public interface IPacketMiddleware
 {
-    int Id { get; }
-    int Version { get; }
-    byte[] ProcessOutgoing(byte[] data);
-    byte[] ProcessIncoming(byte[] data);
+    byte Id { get; }
+    string Name { get; }
+    byte Version { get; }
+    INGCArray ProcessOutgoing(INGCArray input);
+    INGCArray ProcessIncoming(INGCArray input);
 }
 ```
 
@@ -363,7 +366,7 @@ public interface IPacketMiddleware
 
 Пространство имён: `EMI.NGC`
 
-Реализует `INGCArray` и `IDisposable`. Массив из пула. Создаётся через конструктор с указанием размера. При `Dispose()` возвращается в пул.
+Реализует `INGCArray` и `IDisposable`. Конструктор арендует массив у `ArrayPool<byte>.Shared` и сохраняет запрошенный размер в `Length`. При `Dispose()` массив возвращается в пул.
 
 ```csharp
 using var array = new NGCArray(1024);
@@ -372,14 +375,14 @@ using var array = new NGCArray(1024);
 // array.Offset — текущая позиция чтения/записи
 ```
 
-Свойства пула (только DEBUG):
+Диагностические свойства доступны в DEBUG-сборке. В Release обращение к ним вызывает `NotSupportedException`.
 
 | Свойство | Тип | Описание |
 |---|---|---|
 | `NGCArray.UseArrays` | `int` | Количество массивов в использовании |
-| `NGCArray.TotalUseSize` | `long` | Суммарный объём используемой памяти |
-| `NGCArray.FreeArraysCount` | `int` | Количество свободных массивов в пуле |
-| `NGCArray.TotalFreeArraysSize` | `long` | Суммарный объём свободных массивов |
+| `NGCArray.TotalUseSize` | `long` | Суммарная ёмкость арендованных массивов в байтах |
+| `NGCArray.FreeArraysCount` | `int` | Оставлено для совместимости, возвращает 0 в DEBUG |
+| `NGCArray.TotalFreeArraysSize` | `long` | Оставлено для совместимости, возвращает 0 в DEBUG |
 
 ## RawBuffer
 
@@ -474,7 +477,7 @@ rpc.RegisterMethod<RawBuffer>((RawBuffer buffer) =>
 | `ClientViolationRightsException` | Нарушение прав клиента (приводит к отключению) |
 | `RegisterLimitException` | Превышен лимит RPC-регистраций (65536) |
 | `RPCRegisterNameException` | Дублирование имени RPC-метода |
-| `EMIHandshakeException` | EMI-handshake отклонён: несовпадение версии протокола библиотеки, версии игры, отсутствие требуемой возможности у пира или повреждённый handshake. Несёт `Reason` (`HandshakeRejectReason`) и текст. Бросается из `Client.Connect` и `Server.Accept` |
+| `EMIHandshakeException` | Ошибка согласования в `Client.Connect`. Свойство `Reason` (`HandshakeRejectReason`) содержит причину отказа. Сервер записывает ошибку согласования в журнал и продолжает принимать клиентов |
 
 Пространство имён: `EMI.SyncInterface`
 
@@ -550,6 +553,7 @@ client.LocalRPC.RegisterMethod(Handler, indicator);
 | `RPC_Simple` | Обычный RPC-вызов (void) |
 | `RPC_Return` | RPC-вызов с запросом результата |
 | `RPC_Returned` | Ответ с результатом RPC |
+| `RPC_Failed` | Ответ об ошибке вызова с ожиданием результата |
 | `RPC_Forwarding` | Перенаправляемый вызов |
 | `RPC_Ordered` | Упорядоченный guaranteed-вызов (несёт channel + seq) |
 
@@ -563,13 +567,17 @@ NetTCPV3Service.Service  // INetworkService для TCP
 
 Сегментация пакетов, предвыделенные буферы заголовков, `NoDelay = true`.
 
-### NetUDPService
+### NetUDPv2Service
 
 ```csharp
-NetUDPService.Service  // INetworkService для UDP
+using EMI;
+using EMI.NetUDPv2;
+
+var server = new Server(NetUDPv2Service.Service);
+var client = new Client(NetUDPv2Service.Service);
 ```
 
-MTU: 1200 байт. Надёжная доставка с окном 32 пакета. Ретрансмиссия: 100ms..1000ms, до 15 попыток. Таймаут фрагментов: 10 секунд. Таймаут соединения: 10 секунд тишины.
+Модуль `EMI.NetUDPv2` использует версию протокола 3. MTU по умолчанию — 1400 байт. Для надёжной доставки транспорт использует выборочные подтверждения и повторяет передачу потерянных фрагментов. Время ожидания входящих пакетов задаёт `ConnectionTimeout` на экземпляре сервиса, по умолчанию — 2 минуты. В решении также сохранена предыдущая реализация `EMI.NetUDP` с сервисом `NetUDPService.Service`.
 
 ## Debugger API
 
@@ -578,7 +586,8 @@ MTU: 1200 байт. Надёжная доставка с окном 32 паке�
 Пространство имён: `EMI.DebugServer`
 
 ```csharp
-var debugServer = new EDebuggerServer(Server server);
+var debugServer = new EDebuggerServer(server, NetTCPV3Service.Service);
+debugServer.Start("127.0.0.1#9001");
 ```
 
 Создаёт отдельный EMI-сервер для подключения отладчика. Требует DEBUG-сборку EMI.
@@ -592,6 +601,6 @@ var debugServer = new EDebuggerServer(Server server);
 | `ServerInfo` | Состояние и адрес сервера |
 | `ClientInfo` | Адрес, пинг, скорость, состояние клиента |
 | `RPCInfo` | Имя, ID, тип зарегистрированного метода |
-| `NGCInfo` | Количество и объём массивов в пуле |
+| `NGCInfo` | Количество и суммарная ёмкость арендованных через NGC массивов |
 | `MSG` | Сообщение лога (тип, текст) |
 | `AllInfo` | Полный снимок всех данных при подключении отладчика |

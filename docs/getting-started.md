@@ -377,78 +377,85 @@ bool ok = await api.AuthenticateAsync("my-token");
 
 `[AsyncCompile]` : пометка для асинхронной компиляции.
 
-## Работа с UDP
+## Работа с UDP v2
 
-Замена TCP на UDP не требует изменения кода RPC. Достаточно передать другой сервис:
+Сервер и клиент используют `NetUDPv2Service.Service`. В этом примере они работают в одном процессе. После подключения `Accept` возвращает серверную сторону соединения.
 
 ```csharp
-var server = new Server(NetUDPService.Service);
-server.Start("127.0.0.1#9000");
+using System.IO;
+using System.Threading;
+using EMI;
+using EMI.NetUDPv2;
 
-var client = new Client(NetUDPService.Service);
-await client.Connect("127.0.0.1#9000", token);
+var server = new Server(NetUDPv2Service.Service);
+server.Start("127.0.0.1#9000");
+var accepting = server.Accept();
+
+var client = new Client(NetUDPv2Service.Service);
+if (!await client.Connect("127.0.0.1#9000", CancellationToken.None))
+    throw new IOException("Не удалось подключиться к серверу");
+Client peer = await accepting;
 ```
 
-UDP-транспорт автоматически обеспечивает:
-надёжную доставку (для `Guaranteed` и `ReturnWait`),
-фрагментацию крупных сообщений,
-heartbeat и определение разрыва связи.
+UDP v2 фрагментирует крупные сообщения, повторно отправляет неподтверждённые фрагменты надёжных вызовов и отслеживает разрыв соединения.
 
 ## Удалённые потоки (NetStream)
 
-Сервер выставляет файл:
+Подключите проект `EMI.NetStream` и добавьте `using EMI.NetStream;`. В примере ниже `peer` и `client` — два конца соединения из предыдущего раздела. Хост регистрирует обработчики на стороне сервера и остаётся открытым до завершения скачивания.
 
 ```csharp
-var host = new FilesHost(server, "files");
-// теперь клиенты могут запрашивать файлы по имени
-```
+const int hostId = 1;
+using var host = new FilesHost(peer, hostId,
+    name => name == "data.bin" ? File.OpenRead("data.bin") : null);
 
-Клиент скачивает:
-
-```csharp
 using var localFile = File.Create("local.bin");
 bool ok = await FileDownloader.Download(
     client,
-    hostId: "files",
+    hostId: hostId,
     fileName: "data.bin",
-    output: localFile,
-    onProgress: info => Console.WriteLine($"{info.Progress}%"),
-    bufferSize: 4096
-);
+    destination: localFile,
+    progress: info => Console.WriteLine($"{info.Percent:F1}%"));
+if (!ok)
+    Console.WriteLine("Файл недоступен на сервере");
 ```
 
-Низкоуровневый доступ к удалённому потоку:
+Для доступа к отдельному потоку сервер создаёт `NetStreamHost`. При запуске в разных процессах передайте клиенту числовой `streamHost.ID` через RPC приложения.
 
 ```csharp
-// Сервер
-var streamHost = new NetStreamHost(stream, client, "myStream");
-
-// Клиент
-var remoteStream = new NetStreamRemote(client, "myStream");
+using var source = File.OpenRead("data.bin");
+using var streamHost = NetStreamHost.Create(peer, source);
+using var remoteStream = await NetStreamRemote.Open(client, streamHost.ID);
 byte[] buf = new byte[1024];
-int read = remoteStream.Read(buf, 0, buf.Length);
+int read = await remoteStream.ReadAsync(buf, 0, buf.Length, CancellationToken.None);
+await remoteStream.CloseAsync();
 ```
 
-`NetStreamRemote` реализует `System.IO.Stream` и поддерживает все стандартные операции: `Read`, `Write`, `Seek`, `SetLength`, `Close`.
+`NetStreamRemote` реализует `System.IO.Stream`. Возможность чтения, записи и позиционирования зависит от потока на сервере.
 
 ## Headless (пользовательский транспорт)
 
-Для интеграции с Steam P2P или другими сетевыми API, где у вас уже есть канал связи:
+Передайте функцию отправки в конструктор `HeadlessHandler`. Параметр `guaranteed` задаёт режим доставки внешнего транспорта. В примере транспорт получает копию полезных байтов и может отправить её асинхронно.
 
 ```csharp
-var handler = new HeadlessHandler();
+using EMI.Headless;
+using EMI.Indicators;
+using EMI.NGC;
 
-// Регистрация RPC как обычно
-handler.RPC.RegisterMethod((string msg) => { ... }, indicator);
-
-// Установка делегата отправки
-handler.SendPacket = (byte[] data) =>
+static HeadlessHandler CreateHandler(Action<byte[], bool> send)
 {
-    SteamNetworking.SendPacket(peerId, data);
-};
+    var handler = new HeadlessHandler((packet, guaranteed) =>
+    {
+        byte[] data = packet.Bytes.AsSpan(packet.Offset, packet.Length - packet.Offset).ToArray();
+        send(data, guaranteed);
+    });
+    var indicator = new Indicator.Func<string>("SendMessage");
+    handler.RPC.RegisterMethod((string message) => Console.WriteLine(message), indicator);
+    return handler;
+}
 
-// При получении данных от Steam
-handler.AcceptPacket(receivedBytes);
+// Вызвать при получении одного полного пакета от транспорта.
+static void Receive(HeadlessHandler handler, byte[] data) =>
+    handler.AcceptPacket(new EasyArray(data));
 ```
 
 ## Настройки клиента
@@ -463,8 +470,8 @@ client.MaxPacketAcceptSize = 10 * 1024 * 1024;       // максимальный
 
 ```csharp
 TimeSpan ping = client.Ping;              // текущий RTT
-double speed = client.SendByteSpeed;       // скорость отправки (байт/сек)
-double delivered = client.DeliveredRate;   // доля доставленных пакетов (0.0 .. 1.0)
+int speed = client.SendByteSpeed;          // скорость отправки (байт/сек)
+float delivered = client.DeliveredRate;    // доля доставки по оценке транспорта (0.0 .. 1.0)
 ```
 
 ## Отладчик
@@ -472,13 +479,14 @@ double delivered = client.DeliveredRate;   // доля доставленных 
 Для использования встроенного отладчика:
 
 1. Соберите `EMI` в конфигурации DEBUG.
-2. Создайте `EDebuggerServer` и передайте ему рабочий сервер:
+2. Передайте в `EDebuggerServer` рабочий сервер и TCP-транспорт для подключения отладчика.
 
 ```csharp
-var debugServer = new EDebuggerServer(server);
+var debugServer = new EDebuggerServer(server, NetTCPV3Service.Service);
+debugServer.Start("127.0.0.1#9001");
 ```
 
-3. Запустите приложение `EMI.Debugger` и подключитесь к серверу отладки.
+3. Запустите приложение `EMI.Debugger` и подключитесь к `127.0.0.1#9001`.
 
 Отладчик показывает состояние сервера и клиентов, зарегистрированные RPC-методы, пул NGC и поток логов.
 

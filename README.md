@@ -10,7 +10,7 @@
 
 **Handshake** : при установке соединения обе стороны согласуют версию протокола библиотеки (точное равенство), версию игры/приложения (настраиваемая политика) и набор возможностей. Несовместимость → отказ с явной причиной вместо тихого сбоя в рантайме. См. [docs/architecture.md](docs/architecture.md).
 
-**Транспорт** : подключаемый через интерфейсы `INetworkService` / `INetworkClient` / `INetworkServer`. Из коробки работают TCP (NetTCPV3) и UDP (NetUDP) с собственным слоем надёжной доставки, фрагментацией и подтверждениями.
+**Транспорт** — подключается через интерфейсы `INetworkService`, `INetworkClient` и `INetworkServer`. Для TCP используйте `NetTCPV3Service.Service`, для UDP — `NetUDPv2Service.Service` из модуля `EMI.NetUDPv2`. UDP-транспорт поддерживает надёжную доставку с подтверждениями и повторной отправкой отдельных фрагментов.
 
 **Middleware** : конвейер обработки пакетов. Встроены LZ4-сжатие и AES-256-GCM шифрование. Ключ согласуется через сменяемую стратегию обмена (лестница уровней: off / PSK / RSA / RSA+пиннинг) и **не передаётся открытым текстом**. См. [docs/security.md](docs/security.md).
 
@@ -18,7 +18,7 @@
 
 **NetStream** : прозрачный доступ к `System.IO.Stream` по сети. Чтение, запись, позиционирование удалённых файлов. Высокоуровневый `FileDownloader` с отчётом о прогрессе.
 
-**NGC** : пул массивов байт с автоочисткой для снижения нагрузки на сборщик мусора.
+**NGC** — `NGCArray` арендует массив байт из `ArrayPool<byte>.Shared` и возвращает его в пул при вызове `Dispose()`.
 
 **Headless** : RPC-движок без встроенного транспорта — bring-your-own-transport. Для любого внешнего канала (Steam P2P, релей, WebSocket, движковый netcode, in-memory для тестов), где доставку байтов обеспечивает пользователь. Шифрование — PSK или полагаемся на шифрование внешнего транспорта.
 
@@ -29,6 +29,11 @@
 Сервер:
 
 ```csharp
+using System;
+using EMI;
+using EMI.Indicators;
+using EMI.Network.NetTCPV3;
+
 var server = new Server(NetTCPV3Service.Service);
 server.UseEncryption = true;
 server.UseCompression = true;
@@ -47,11 +52,17 @@ while (server.IsRun)
 Клиент:
 
 ```csharp
+using System.Threading;
+using EMI;
+using EMI.Indicators;
+using EMI.Network.NetTCPV3;
+
 var client = new Client(NetTCPV3Service.Service);
 client.UseEncryption = true;
 client.UseCompression = true;
 
-await client.Connect("127.0.0.1#9000", CancellationToken.None);
+if (!await client.Connect("127.0.0.1#9000", CancellationToken.None))
+    return;
 
 var indicator = new Indicator.Func<string>("ChatMessage");
 await indicator.RCall("Привет!", client, RCType.Guaranteed);
@@ -63,9 +74,10 @@ await indicator.RCall("Привет!", client, RCType.Guaranteed);
 |---|---|---|
 | EMI | Ядро: RPC, индикаторы, NGC, middleware, headless | netstandard2.1 |
 | EMI.NetTCPV3 | TCP-транспорт с сегментацией пакетов | netstandard2.1 |
-| EMI.NetUDP | UDP-транспорт с надёжной доставкой | netstandard2.1 |
+| EMI.NetUDPv2 | Актуальный UDP-транспорт с надёжной доставкой (версия протокола 3) | netstandard2.1 |
+| EMI.NetUDP | Предыдущая реализация UDP-транспорта | netstandard2.1 |
 | EMI.SyncInterface | IL-emit компилятор интерфейсов в RPC | netstandard2.1 |
-| EMI.NetStream | Удалённые потоки и загрузка файлов | net4.8 |
+| EMI.NetStream | Удалённые потоки и загрузка файлов | netstandard2.1 |
 | EMI.DebugServer | Серверный мост для отладчика | net9.0 |
 | EMI.Debugger | WPF-отладчик | net9.0-windows |
 
