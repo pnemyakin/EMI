@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using EMI.Network;
@@ -67,23 +68,28 @@ namespace Test.NetUDPv2
 
         #endregion
 
-        [TestMethod]
+        [DataTestMethod]
+        [DataRow("localhost", "127.0.0.1")]
+        [DataRow("ipv6any", "::1")]
+        [DataRow("::1", "ipv6localhost")]
         [Timeout(15000)]
-        public async Task EmiSession_EncryptedFragmentedReturn_SurvivesRestart()
+        public async Task EmiSession_EncryptedFragmentedReturn_SurvivesRestart(string listenHost, string connectHost)
         {
+            if (connectHost != "127.0.0.1" && !Socket.OSSupportsIPv6)
+                Assert.Inconclusive("IPv6 is unavailable on this host.");
             var service = new NetUDPv2Service();
             var server = new EMI.Server(service) { UseEncryption = true };
             var client = new EMI.Client(service) { UseEncryption = true };
             var echo = new EMI.Indicators.Indicator.FuncOut<string, string>("UdpEcho");
             server.RPC.RegisterMethod<string, string>(value => value, echo);
-            string address = GetAddress();
+            int port = Interlocked.Increment(ref PortCounter);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             for (int i = 0; i < 2; i++)
             {
-                server.Start(address);
+                server.Start($"{listenHost}#{port}");
                 try
                 {
-                    Assert.IsTrue(await client.Connect(address, deadline.Token));
+                    Assert.IsTrue(await client.Connect($"{connectHost}#{port}", deadline.Token));
                     var peer = await server.Accept().WaitAsync(deadline.Token);
                     Assert.IsTrue(peer.IsConnect);
                     string value = new string('x', 8192 + i);
@@ -94,6 +100,21 @@ namespace Test.NetUDPv2
         }
 
         #region Connection Tests
+
+        [TestMethod]
+        public void Server_DistinguishesLinkLocalEndpointsByScope()
+        {
+            var server = new NetUDPv2Server();
+            var first = V2Utilities.ParseIPAddress("fe80::1%3#9000");
+            var otherInterface = V2Utilities.ParseIPAddress("fe80::1%4#9000");
+            var client = new NetUDPv2Client();
+            server.Clients.Add(first, client);
+
+            server.RemoveClient(client, otherInterface);
+            Assert.AreEqual(1, server.Clients.Count);
+            server.RemoveClient(client, V2Utilities.ParseIPAddress("fe80::1%3#9000"));
+            Assert.AreEqual(0, server.Clients.Count);
+        }
 
         [TestMethod]
         public async Task ConnectDisconnect()

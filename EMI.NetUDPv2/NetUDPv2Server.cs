@@ -38,7 +38,7 @@ namespace EMI.NetUDPv2
         /// <summary>
         /// Подключённые клиенты по адресу
         /// </summary>
-        internal readonly Dictionary<EndPointKey, NetUDPv2Client> Clients = new Dictionary<EndPointKey, NetUDPv2Client>();
+        internal readonly Dictionary<IPEndPoint, NetUDPv2Client> Clients = new Dictionary<IPEndPoint, NetUDPv2Client>();
         private readonly object _clientsLock = new object();
 
         /// <summary>
@@ -133,12 +133,11 @@ namespace EMI.NetUDPv2
         /// </summary>
         internal void RemoveClient(NetUDPv2Client client, IPEndPoint endPoint)
         {
-            var key = new EndPointKey(endPoint);
             lock (_clientsLock)
             {
-                if (Clients.TryGetValue(key, out var existing) && existing == client)
+                if (Clients.TryGetValue(endPoint, out var existing) && existing == client)
                 {
-                    Clients.Remove(key);
+                    Clients.Remove(endPoint);
                     if (_sessionsByAddress.TryGetValue(endPoint.Address, out int count))
                     {
                         if (count <= 1) _sessionsByAddress.Remove(endPoint.Address);
@@ -174,14 +173,13 @@ namespace EMI.NetUDPv2
                     continue;
 
                 var type = (V2PacketType)result.Buffer[0];
-                var key = new EndPointKey(result.RemoteEndPoint);
 
                 if (type == V2PacketType.ConnectionRequest || type == V2PacketType.ConnectionConfirm)
                 {
                     lock (this)
                     {
                         if (token.IsCancellationRequested) return;
-                        HandleConnectionRequest(result.RemoteEndPoint, result.Buffer, result.Buffer.Length, key);
+                        HandleConnectionRequest(result.RemoteEndPoint, result.Buffer, result.Buffer.Length);
                     }
                 }
                 else
@@ -189,7 +187,7 @@ namespace EMI.NetUDPv2
                     NetUDPv2Client client = null;
                     lock (_clientsLock)
                     {
-                        Clients.TryGetValue(key, out client);
+                        Clients.TryGetValue(result.RemoteEndPoint, out client);
                     }
 
                     try
@@ -201,7 +199,7 @@ namespace EMI.NetUDPv2
             }
         }
 
-        private void HandleConnectionRequest(IPEndPoint remoteEP, byte[] data, int length, EndPointKey key)
+        private void HandleConnectionRequest(IPEndPoint remoteEP, byte[] data, int length)
         {
             if (length != V2Headers.HelloSize) return;
             V2Headers.ReadConnectionRequest(data, 0, out ushort version, out ulong nonce);
@@ -221,13 +219,13 @@ namespace EMI.NetUDPv2
                 if (proof != cookie && proof != Cookie(remoteEP, nonce, epoch - 1)) return;
                 lock (_clientsLock)
                 {
-                    if (!Clients.TryGetValue(key, out var client))
+                    if (!Clients.TryGetValue(remoteEP, out var client))
                     {
                         if (Clients.Count >= MaxClients) return;
                         _sessionsByAddress.TryGetValue(remoteEP.Address, out int perAddress);
                         if (MaxClientsPerAddress > 0 && perAddress >= MaxClientsPerAddress) return;
                         client = new NetUDPv2Client(this, remoteEP, MTU, nonce, V2Headers.RandomToken());
-                        Clients.Add(key, client);
+                        Clients.Add(remoteEP, client);
                         _sessionsByAddress[remoteEP.Address] = perAddress + 1;
                         if (!_acceptedClients.Writer.TryWrite(client))
                         {

@@ -7,9 +7,9 @@ namespace EMI.Network.NetTCPV3
         public static IPEndPoint ParseIPAddress(string address)
         {
             string[] adds = address.Split('#');
-            adds[0] = adds[0].ToLower().Trim();
+            string host = adds[0].Trim();
             IPAddress ip;
-            switch (adds[0])
+            switch (host.ToLowerInvariant())
             {
                 case "any":
                     ip = IPAddress.Any;
@@ -24,7 +24,7 @@ namespace EMI.Network.NetTCPV3
                     ip = IPAddress.IPv6Loopback;
                     break;
                 default:
-                    ip = IPAddress.Parse(adds[0].ToUpper());
+                    ip = IPAddress.Parse(host);
                     break;
             }
             return new IPEndPoint(ip, ushort.Parse(adds[1].Trim()));

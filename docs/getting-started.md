@@ -9,13 +9,13 @@ EMI собирается под `netstandard2.1`. Добавьте ссылку 
 <ProjectReference Include="..\EMI.NetTCPV3\EMI.NetTCPV3.csproj" />
 ```
 
-Для UDP замените `EMI.NetTCPV3` на `EMI.NetUDP`.
+Для UDP v2 подключите проект `EMI.NetUDPv2` и используйте `NetUDPv2Service.Service` из пространства имён `EMI.NetUDPv2`.
 
 ## Создание сервера
 
 ```csharp
 using EMI;
-using EMI.NetTCPV3;
+using EMI.Network.NetTCPV3;
 
 var server = new Server(NetTCPV3Service.Service);
 server.Start("127.0.0.1#9000");
@@ -27,7 +27,7 @@ while (server.IsRun)
 }
 ```
 
-Формат адреса: `IP#Port`. Разделитель `#`, не `:`.
+NetTCPV3 и NetUDPv2 принимают адреса в формате `IP#порт`. Для локального подключения используйте `127.0.0.1#9000` по IPv4 или `::1#9000` по IPv6. Для прослушивания всех IPv4-интерфейсов укажите `any#9000`, для IPv6 — `ipv6any#9000`. При подключении с другой машины укажите конкретный адрес сервера, например `2001:db8::42#9000`.
 
 Остановка сервера:
 
@@ -39,7 +39,7 @@ server.Stop();
 
 ```csharp
 using EMI;
-using EMI.NetTCPV3;
+using EMI.Network.NetTCPV3;
 
 var client = new Client(NetTCPV3Service.Service);
 bool connected = await client.Connect("127.0.0.1#9000", CancellationToken.None);

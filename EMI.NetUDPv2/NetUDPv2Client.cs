@@ -178,8 +178,8 @@ namespace EMI.NetUDPv2
         /// </summary>
         private readonly uint[] _nackSeqBuffer = new uint[V2Constants.MaxNackSequences];
         private readonly byte[] _nackSendBuffer = new byte[V2Headers.NackBaseSize + V2Constants.MaxNackSequences * 4];
-        /// <summary>Seq которые были missing в предыдущей NACK-проверке (для persistence check)</summary>
-        private readonly HashSet<uint> _previousNackMissing = new HashSet<uint>();
+        private const int MaxNacksPerCheck = 16;
+        private uint? _newestAtLastNackCheck;
 
         /// <summary>
         /// Pre-allocated буфер для сортировки SACK seq (без аллокации List).
@@ -263,7 +263,7 @@ namespace EMI.NetUDPv2
             try
             {
                 var ep = V2Utilities.ParseIPAddress(address);
-                _socket = new UdpClient();
+                _socket = new UdpClient(ep.AddressFamily);
                 _socket.Client.ReceiveBufferSize = V2Constants.SocketBufferSize;
                 _socket.Client.SendBufferSize = V2Constants.SocketBufferSize;
                 _socket.Connect(ep);
@@ -337,6 +337,7 @@ namespace EMI.NetUDPv2
             _ackPending = false;
             _lastAckSentMs = 0;
             _lastNackCheckMs = 0;
+            _newestAtLastNackCheck = null;
             _hasExpectedSeq = false;
             _receivedOutOfWindow.Clear();
             _recentlyReceived.Clear();
@@ -964,14 +965,15 @@ namespace EMI.NetUDPv2
 
             V2Headers.ReadNack(data, 0, length, out uint[] sequences);
 
-            // Ретрансмитим запрошенные пакеты
+            // Повторный NACK может прийти, пока предыдущая копия ещё в пути.
             lock (_pendingLock)
             {
+                long nowMs = _sw.ElapsedMilliseconds;
+                double rttMs = _congestion.SmoothedRtt;
                 foreach (uint seq in sequences)
                 {
-                    if (_pendingReliable.TryGetValue(seq, out var pending))
+                    if (_pendingReliable.TryGetValue(seq, out var pending) && pending.TryRetransmitOnNack(nowMs, rttMs))
                     {
-                        pending.SentMs = _sw.ElapsedMilliseconds;
                         _congestion?.OnRetransmit();
                         SendRaw(pending.Data, pending.Length);
                     }
@@ -1119,7 +1121,7 @@ namespace EMI.NetUDPv2
                     {
                         if (_pendingReliable.TryGetValue(seq, out var packet))
                         {
-                            _congestion?.OnPacketAcked(packet.Attempts == 0 ? nowMs - packet.FirstSentMs : -1);
+                            _congestion?.OnPacketAcked(packet.RttSample(nowMs));
                             _pendingReliable.Remove(seq);
                             acked++;
                         }
@@ -1152,7 +1154,7 @@ namespace EMI.NetUDPv2
             foreach (uint seq in _tempRemoveList)
             {
                 var packet = _pendingReliable[seq];
-                _congestion?.OnPacketAcked(packet.Attempts == 0 ? nowMs - packet.FirstSentMs : -1);
+                _congestion?.OnPacketAcked(packet.RttSample(nowMs));
                 _pendingReliable.Remove(seq);
                 acked++;
             }
@@ -1170,11 +1172,7 @@ namespace EMI.NetUDPv2
                 // Подтверждаем основной sequence
                 if (_pendingReliable.TryGetValue(ackSequence, out var mainPending))
                 {
-                    double rttMs = nowMs - mainPending.FirstSentMs;
-                    if (mainPending.Attempts == 0) // RTT достоверен только для первой попытки
-                        _congestion?.OnPacketAcked(rttMs);
-                    else
-                        _congestion?.OnPacketAcked(-1);
+                    _congestion?.OnPacketAcked(mainPending.RttSample(nowMs));
 
                     _pendingReliable.Remove(ackSequence);
                     ackedCount++;
@@ -1188,15 +1186,7 @@ namespace EMI.NetUDPv2
                         uint seq = ackSequence - (uint)(1 + i);
                         if (_pendingReliable.TryGetValue(seq, out var pending))
                         {
-                            if (pending.Attempts == 0)
-                            {
-                                double rttMs = nowMs - pending.FirstSentMs;
-                                _congestion?.OnPacketAcked(rttMs);
-                            }
-                            else
-                            {
-                                _congestion?.OnPacketAcked(-1);
-                            }
+                            _congestion?.OnPacketAcked(pending.RttSample(nowMs));
                             _pendingReliable.Remove(seq);
                             ackedCount++;
                         }
@@ -1346,11 +1336,17 @@ namespace EMI.NetUDPv2
                         int effectiveRto = rto * (1 << Math.Min(pending.Attempts, 5));
                         effectiveRto = Math.Min(effectiveRto, V2Constants.MaxRtoMs);
 
+                        // NACK может отодвигать SentMs, но не абсолютный срок доставки.
+                        if (totalAge >= V2Constants.ReliablePacketLifetimeMs)
+                        {
+                            shouldDisconnect = true;
+                            break;
+                        }
+
                         if (elapsed >= effectiveRto)
                         {
-                            // Disconnect по количеству попыток ИЛИ по общему времени жизни пакета
-                            if (pending.Attempts >= V2Constants.MaxRetransmitAttempts
-                                || totalAge >= V2Constants.ReliablePacketLifetimeMs)
+                            // Исчерпан лимит повторных отправок по таймауту.
+                            if (pending.Attempts >= V2Constants.MaxRetransmitAttempts)
                             {
                                 shouldDisconnect = true;
                                 break;
@@ -1530,41 +1526,12 @@ namespace EMI.NetUDPv2
         /// </summary>
         private void SendNackForGaps()
         {
-            if (!_hasReceivedReliable) return;
-
-            int nackCount = 0;
-            // Собираем текущие missing seq
-            HashSet<uint> currentMissing = null;
-
-            lock (_pendingLock) // Защищаем receiver state: _ackBitfield, _remoteSequence, _receivedOutOfWindow
+            int nackCount;
+            lock (_pendingLock)
             {
-                int nackScanWindow = Math.Min(16, V2Constants.AckBitfieldSize);
-                for (int i = 0; i < nackScanWindow; i++)
-                {
-                    if ((_ackBitfield & (1UL << i)) == 0)
-                    {
-                        uint missingSeq = _remoteSequence - (uint)(1 + i);
-                        if (SequenceDiff(missingSeq, _nextMissing) >= 0 && !_receivedOutOfWindow.Contains(missingSeq))
-                        {
-                            if (currentMissing == null) currentMissing = new HashSet<uint>();
-                            currentMissing.Add(missingSeq);
-
-                            // NACK только если был missing и в предыдущей проверке (persistence)
-                            if (nackCount < V2Constants.MaxNackSequences && _previousNackMissing.Contains(missingSeq))
-                            {
-                                _nackSeqBuffer[nackCount++] = missingSeq;
-                            }
-                        }
-                    }
-                }
-
-                // Обновляем предыдущий набор
-                _previousNackMissing.Clear();
-                if (currentMissing != null)
-                {
-                    foreach (var seq in currentMissing)
-                        _previousNackMissing.Add(seq);
-                }
+                if (!_hasReceivedReliable) return;
+                nackCount = CollectNackSequences(_nextMissing, _newestAtLastNackCheck, _recentlyReceived, _nackSeqBuffer);
+                _newestAtLastNackCheck = _remoteSequence;
             }
 
             if (nackCount > 0)
@@ -1572,6 +1539,24 @@ namespace EMI.NetUDPv2
                 int len = V2Headers.WriteNack(_nackSendBuffer, 0, _nackSeqBuffer, nackCount);
                 SendRaw(_nackSendBuffer, len);
             }
+        }
+
+        // Пропуск ниже ранее полученного номера существовал и при прошлой проверке.
+        // Начинаем со старейшего пропуска, даже если он уже выпал из битовой маски ACK.
+        internal static int CollectNackSequences(uint firstMissing, uint? previousNewest,
+            HashSet<uint> received, uint[] destination)
+        {
+            if (!previousNewest.HasValue) return 0;
+            long span = Math.Min(SequenceDiff(previousNewest.Value, firstMissing), V2Constants.AckBitfieldSize);
+            int count = 0;
+            int limit = Math.Min(MaxNacksPerCheck, destination.Length);
+            for (int i = 0; i < span && count < limit; i++)
+            {
+                uint sequence = unchecked(firstMissing + (uint)i);
+                if (!received.Contains(sequence))
+                    destination[count++] = sequence;
+            }
+            return count;
         }
 
         #endregion
@@ -1656,6 +1641,20 @@ namespace EMI.NetUDPv2
         /// Число ретрансмиссий
         /// </summary>
         public int Attempts;
+
+        private bool _retransmittedOnNack;
+
+        public double RttSample(long nowMs) =>
+            Attempts == 0 && !_retransmittedOnNack ? nowMs - FirstSentMs : -1;
+
+        public bool TryRetransmitOnNack(long nowMs, double rttMs)
+        {
+            if ((Attempts > 0 || _retransmittedOnNack) && nowMs - SentMs < Math.Max(1, rttMs))
+                return false;
+            _retransmittedOnNack = true;
+            SentMs = nowMs;
+            return true;
+        }
 
         public PendingPacket(byte[] data, int length, uint seq, long sentMs)
         {

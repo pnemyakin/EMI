@@ -31,7 +31,8 @@ namespace EMI.Test
             public static async Task<TestEnv> CreateAsync(
                 bool useEncryption = false,
                 bool useCompression = false,
-                int timeoutMs = 10000)
+                int timeoutMs = 10000,
+                bool useIPv6 = false)
             {
                 var env = new TestEnv();
                 env.Port = GetPort();
@@ -39,7 +40,7 @@ namespace EMI.Test
                 env.Server = new Server(NetTCPV3Service.Service);
                 env.Server.UseEncryption = useEncryption;
                 env.Server.UseCompression = useCompression;
-                env.Server.Start($"any#{env.Port}");
+                env.Server.Start(useIPv6 ? $"ipv6any#{env.Port}" : $"any#{env.Port}");
 
                 env.Client = new Client(NetTCPV3Service.Service);
                 env.Client.UseEncryption = useEncryption;
@@ -48,7 +49,8 @@ namespace EMI.Test
                 using var cts = new CancellationTokenSource(timeoutMs);
 
                 var acceptTask = env.Server.Accept();
-                var connectResult = await env.Client.Connect($"127.0.0.1#{env.Port}", cts.Token);
+                var address = useIPv6 ? $"::1#{env.Port}" : $"127.0.0.1#{env.Port}";
+                var connectResult = await env.Client.Connect(address, cts.Token);
 
                 if (!connectResult)
                     throw new Exception("Client.Connect returned false");
@@ -383,11 +385,15 @@ namespace EMI.Test
 
         #region Middleware: шифрование
 
-        [TestMethod("Интеграция: RPC с UseEncryption")]
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
         [Timeout(15000)]
-        public async Task Integration_RPC_WithEncryption()
+        public async Task Integration_RPC_WithEncryption(bool useIPv6)
         {
-            using var env = await TestEnv.CreateAsync(useEncryption: true);
+            if (useIPv6 && !System.Net.Sockets.Socket.OSSupportsIPv6)
+                Assert.Inconclusive("IPv6 is unavailable on this host.");
+            using var env = await TestEnv.CreateAsync(useEncryption: true, useIPv6: useIPv6);
 
             var indicator = new Indicator.FuncOut<string, string>("Echo");
 
