@@ -15,6 +15,15 @@ namespace EMI.Network
     public class MiddlewareNetworkClient : INetworkClient
     {
         private readonly INetworkClient _inner;
+        private readonly int _overhead;
+        internal void UseBudget(BufferBudget budget)
+        {
+            foreach (var middleware in _middlewares)
+            {
+                if (middleware is LZ4Middleware compression) compression.Budget = budget;
+                if (middleware is AesGcmMiddleware encryption) encryption.Budget = budget;
+            }
+        }
         private readonly IPacketMiddleware[] _middlewares;
 
         /// <summary>
@@ -59,6 +68,8 @@ namespace EMI.Network
             CompatibilityDescriptor = new byte[_middlewares.Length * 2];
             for (int i = 0; i < _middlewares.Length; i++)
             {
+                if (_middlewares[i] is LZ4Middleware) ++_overhead;
+                if (_middlewares[i] is AesGcmMiddleware) _overhead += 40;
                 CompatibilityDescriptor[i * 2] = _middlewares[i].Id;
                 CompatibilityDescriptor[i * 2 + 1] = _middlewares[i].Version;
             }
@@ -143,11 +154,15 @@ namespace EMI.Network
         }
 
         /// <inheritdoc/>
-        public async Task<INGCArray> AcceptPacket(int max_size, CancellationToken token)
+        public Task<INGCArray> AcceptPacket(int max_size, CancellationToken token) =>
+            ReceivePacketAsync(max_size, token).AsTask();
+
+        [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+        public async ValueTask<INGCArray> ReceivePacketAsync(int max_size, CancellationToken token)
         {
             while (true)
             {
-                var raw = await _inner.AcceptPacket(max_size, token).ConfigureAwait(false);
+                var raw = await _inner.ReceivePacketAsync((int)Math.Min(int.MaxValue, (long)max_size + _overhead), token).ConfigureAwait(false);
 
                 if (_middlewares.Length == 0 || raw.IsEmpty())
                     return raw;

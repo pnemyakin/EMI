@@ -1,343 +1,251 @@
-using System;
+#nullable enable
+using System.Buffers.Binary;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
+using EMI.MyException;
+using EMI.Network;
+using EMI.NGC;
 using SmartPackager;
+using static EMI.Handshake.EMIProtocol;
+using static EMI.Handshake.EMICapabilities;
 
-namespace EMI.Handshake
+namespace EMI.Handshake;
+
+internal static class EMIHandshake
 {
-    using MyException;
-    using NGC;
-    using Network;
+    internal const int ControlLimit = 4096;
+    private const EMICapabilities Automatic = Batch | Compression | Encryption | Reliable | HostMigration;
+    private sealed record Hello(string Version, byte[] Hash, EMICapabilities Supported, EMICapabilities Required,
+        int ReceiveLimit, int SendLimit, PingModes Pings, PingMode Mode, bool KeepAlive, int IntervalMs, int TimeoutMs, HostSession? Migration);
 
-    /// <summary>
-    /// EMI-уровневый handshake: согласование версии библиотеки (точное равенство),
-    /// версии игры (настраиваемая политика) и возможностей (пересечение) ДО RPC-трафика.
-    /// Работает на <see cref="INetworkClient"/> поверх любого транспорта, в том числе
-    /// когда middleware выключен (тогда это единственный обмен до старта RPC).
-    /// </summary>
-    internal static class EMIHandshake
+    private static Hello Local(INetworkClient raw, NetworkConfiguration config, NetworkOptions options)
     {
-        // Фиксированные части пакуем SmartPackager'ом (как DPack), переменные
-        // (версия игры, текст причины) — length-префиксом (как middleware-handshake).
-        private static readonly Packager.M<ushort, byte> Prefix = Packager.Create<ushort, byte>();
-        private const int PrefixSize = 3;                 // magic(2) + msgType(1)
-        private static readonly Packager.M<byte, ulong> HelloBody = Packager.Create<byte, ulong>();
-        private const int HelloBodySize = 9;              // proto(1) + caps(8)
+        var features = raw as ITransportFeatures;
+        var supported = options.Capabilities & ~Automatic;
+        if (features?.Reliable != false) supported |= Reliable;
+        if (options.AcceptBatches || options.Batching != null) supported |= Batch;
+        if (options.UseCompression || options.RequireCompression) supported |= Compression;
+        if (options.UseEncryption || options.KeyExchange != null) supported |= Encryption;
+        if (options.AcceptMigration || options.Migration != null) supported |= HostMigration;
+        var required = options.Required | Reliable | (supported & Encryption);
+        if (options.RequireCompression) required |= Compression;
+        if (options.Migration != null) required |= HostMigration;
+        required |= config.Required;
+        int maximum = features?.MaxMessage ?? int.MaxValue;
+        return new(options.GameVersion, config.Digest, supported, required,
+            Math.Min(options.MaxPacketAcceptSize, maximum), Math.Min(options.MaxPacketSendSize, maximum),
+            options.SupportedPing, options.PingMode, options.RequireKeepAlive,
+            checked((int)options.PingPollingInterval.TotalMilliseconds), checked((int)options.PingTimeout.TotalMilliseconds), options.Migration);
+    }
 
-        private const int HandshakeMax = 4096;
-        private const int MaxTextBytes = 1024;
+    private static ConnectionSettings Choose(Hello local, Hello remote, NetworkOptions options, bool server)
+    {
+        if (!local.Hash.AsSpan().SequenceEqual(remote.Hash))
+            throw new EMIHandshakeException(HandshakeRejectReason.ContractMismatch, "RPC contract digest mismatch");
+        string reason = "Incompatible application version";
+        if (options.VersionPolicy == GameVersionPolicy.Exact && local.Version != remote.Version ||
+            options.VersionPolicy == GameVersionPolicy.Custom && !options.VersionValidator!(local.Version, remote.Version, out reason))
+            throw new EMIHandshakeException(HandshakeRejectReason.GameVersionRejected, reason ?? "Version rejected");
+        var common = local.Supported & remote.Supported;
+        if (((local.Required | remote.Required) & ~common) != 0)
+            throw new EMIHandshakeException(HandshakeRejectReason.RequiredCapabilityMissing, "Missing required capability");
+        var policy = server ? local : remote;
+        var expected = (server ? remote : local).Migration;
+        if (expected != null && expected != policy.Migration)
+            throw new EMIHandshakeException(HandshakeRejectReason.WrongHostSession, "Session, host, epoch or roster mismatch");
+        if (policy.Migration == null) common &= ~HostMigration;
+        if (policy.Migration != null && !common.HasFlag(HostMigration))
+            throw new EMIHandshakeException(HandshakeRejectReason.RequiredCapabilityMissing, "Migration unsupported");
+        var modes = local.Pings & remote.Pings;
+        if (!Enum.IsDefined(policy.Mode) || (modes & (PingModes)(1 << (int)policy.Mode)) == 0)
+            throw new EMIHandshakeException(HandshakeRejectReason.PingUnsupported, "Unsupported ping mode");
+        if (remote.IntervalMs < 1 || remote.TimeoutMs <= remote.IntervalMs ||
+            remote.SendLimit < 128 || remote.ReceiveLimit < 128)
+            throw new EMIHandshakeException(HandshakeRejectReason.MalformedHandshake, "Invalid peer limits");
+        int overhead = ((common & Compression) != 0 ? 1 : 0) + ((common & Encryption) != 0 ? 40 : 0);
+        int send = Math.Min(local.SendLimit, remote.ReceiveLimit) - overhead;
+        int receive = Math.Min(local.ReceiveLimit, remote.SendLimit) - overhead;
+        return new(remote.Version, common, send, receive, (common & Compression) != 0,
+            (common & Encryption) != 0, modes, policy.Mode, local.KeepAlive || remote.KeepAlive,
+            TimeSpan.FromMilliseconds(policy.IntervalMs), TimeSpan.FromMilliseconds(policy.TimeoutMs), overhead, policy.Migration);
+    }
 
-        /// <summary>Конфигурация локальной стороны для handshake.</summary>
-        public struct Config
+    private static byte[] Encode(MessageType kind, Hello? hello = null, EMIHandshakeException? rejection = null)
+    {
+        var data = new byte[ControlLimit];
+        var w = new WireWriter(data);
+        w.Int32(Magic | ProtocolVersion << 16 | (int)kind << 24);
+        if (rejection != null)
         {
-            /// <summary>Что поддерживает эта сторона (для пересечения).</summary>
-            public EMICapabilities LocalCapabilities;
-            /// <summary>Что обязан поддерживать пир (иначе отказ).</summary>
-            public EMICapabilities RequiredCapabilities;
-            /// <summary>Версия игры этой стороны (может быть null/пустой при Disabled).</summary>
-            public string GameVersion;
-            /// <summary>Правило проверки версии игры пира.</summary>
-            public GameVersionPolicy GameVersionPolicy;
-            /// <summary>Делегат-решатель для <see cref="GameVersionPolicy.Custom"/>.</summary>
-            public GameVersionValidator GameVersionValidator;
+            w.Take(1)[0] = (byte)rejection.Reason;
+            w.String(rejection.Message.Length <= 256 ? rejection.Message : "Handshake rejected");
         }
-
-        /// <summary>Итог успешного handshake.</summary>
-        public struct Result
+        else if (hello != null)
         {
-            /// <summary>Согласованные возможности (пересечение сторон).</summary>
-            public EMICapabilities Negotiated;
-            /// <summary>Версия игры пира (для логов).</summary>
-            public string PeerGameVersion;
-        }
-
-        /// <summary>Внутренний сигнал «наша сторона решила отказать» — несёт причину для Reject-пакета.</summary>
-        private sealed class RejectSignal : Exception
-        {
-            public readonly HandshakeRejectReason Reason;
-            public RejectSignal(HandshakeRejectReason reason, string text) : base(text) { Reason = reason; }
-        }
-
-        /// <summary>
-        /// Handshake на стороне КЛИЕНТА (инициатор): шлёт Hello, читает ответ сервера,
-        /// валидирует его своей политикой, подтверждает Accept либо отказывает.
-        /// </summary>
-        /// <exception cref="EMIHandshakeException">несовместимость или повреждённый обмен</exception>
-        public static async Task<Result> PerformClient(INetworkClient client, Config cfg, CancellationToken token)
-        {
-            // 1. Client → Hello
-            await Send(client, BuildHello(cfg), token).ConfigureAwait(false);
-
-            // 2. читаем ответ сервера (Hello или Reject)
-            Incoming srv = await Receive(client, token).ConfigureAwait(false);
-            if (srv.Type == EMIProtocol.MessageType.Reject)
-                throw new EMIHandshakeException(srv.RejectReason, "peer rejected: " + srv.RejectText);
-            if (srv.Type != EMIProtocol.MessageType.Hello)
-                throw Fail(client, HandshakeRejectReason.MalformedHandshake, "expected server Hello", token);
-
-            // 3. валидируем сервера своей политикой; при отказе шлём Reject и рвём
-            EMICapabilities negotiated;
-            try
+            w.String(hello.Version);
+            hello.Hash.CopyTo(w.Take(32));
+            w.Int32(checked((int)hello.Supported));
+            w.Int32(checked((int)hello.Required));
+            w.Int32(hello.ReceiveLimit);
+            w.Int32(hello.SendLimit);
+            w.Take(1)[0] = (byte)hello.Pings;
+            w.Take(1)[0] = (byte)hello.Mode;
+            w.Take(1)[0] = hello.KeepAlive ? (byte)1 : (byte)0;
+            w.Int32(hello.IntervalMs);
+            w.Int32(hello.TimeoutMs);
+            if (hello.Migration is { } migration)
             {
-                negotiated = Validate(cfg, srv);
+                migration.SessionId.TryWriteBytes(w.Take(16));
+                BinaryPrimitives.WriteInt64LittleEndian(w.Take(8), migration.Host);
+                BinaryPrimitives.WriteInt64LittleEndian(w.Take(8), migration.Epoch);
+                BinaryPrimitives.WriteInt64LittleEndian(w.Take(8), migration.RosterVersion);
+                w.String(migration.RosterHash);
             }
-            catch (RejectSignal rs)
-            {
-                throw Fail(client, rs.Reason, rs.Message, token);
-            }
-
-            // 4. Client → Accept (сервер ждёт финального вердикта)
-            await Send(client, BuildAccept(), token).ConfigureAwait(false);
-            return new Result { Negotiated = negotiated, PeerGameVersion = srv.GameVersion };
         }
+        return data[..w.Position];
+    }
 
-        /// <summary>
-        /// Handshake на стороне СЕРВЕРА: читает Hello клиента, валидирует своей политикой,
-        /// отвечает Hello либо Reject, затем ждёт финальный Accept клиента.
-        /// </summary>
-        /// <exception cref="EMIHandshakeException">несовместимость или повреждённый обмен</exception>
-        public static async Task<Result> PerformServer(INetworkClient client, Config cfg, CancellationToken token)
+    internal static Task Reject(INetworkClient raw, HandshakeRejectReason reason, CancellationToken token)
+        => raw.Send(new EasyArray(Encode(MessageType.Reject, rejection: new(reason, reason.ToString()))), true, token);
+
+    private static HostSession? DecodeMigration(scoped ref WireReader reader)
+    {
+        if (reader.Remaining == 0) return null;
+        var migration = new HostSession(new Guid(reader.Take(16)), BinaryPrimitives.ReadInt64LittleEndian(reader.Take(8)),
+            BinaryPrimitives.ReadInt64LittleEndian(reader.Take(8)), BinaryPrimitives.ReadInt64LittleEndian(reader.Take(8)),
+            reader.String() ?? throw new InvalidDataException());
+        migration.Validate();
+        return migration;
+    }
+
+    private static async Task<Hello?> Receive(INetworkClient transport, MessageType expected, CancellationToken token)
+    {
+        using var buffer = await transport.AcceptPacket(ControlLimit, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return Decode(buffer, expected);
+    }
+
+    private static Hello? Decode(INGCArray buffer, MessageType expected)
+    {
+        if (buffer.IsEmpty()) throw new IOException("Disconnected during handshake");
+        var r = new WireReader(buffer.Bytes.AsSpan(buffer.Offset, buffer.Length - buffer.Offset));
+        int header = r.Int32();
+        if ((header & 65535) != Magic || (byte)(header >> 16) != ProtocolVersion)
+            throw new EMIHandshakeException(HandshakeRejectReason.LibraryVersionMismatch, "Incompatible EMI version", (byte)(header >> 16));
+        var kind = (MessageType)(header >> 24);
+        if (kind == MessageType.Reject)
         {
-            // 1. читаем Hello клиента
-            Incoming cli = await Receive(client, token).ConfigureAwait(false);
-            if (cli.Type == EMIProtocol.MessageType.Reject)
-                throw new EMIHandshakeException(cli.RejectReason, "peer rejected: " + cli.RejectText);
-            if (cli.Type != EMIProtocol.MessageType.Hello)
-                throw Fail(client, HandshakeRejectReason.MalformedHandshake, "expected client Hello", token);
-
-            // 2. валидируем клиента; при отказе шлём Reject и рвём
-            EMICapabilities negotiated;
-            try
-            {
-                negotiated = Validate(cfg, cli);
-            }
-            catch (RejectSignal rs)
-            {
-                throw Fail(client, rs.Reason, rs.Message, token);
-            }
-
-            // 3. Server → Hello
-            await Send(client, BuildHello(cfg), token).ConfigureAwait(false);
-
-            // 4. ждём финальный вердикт клиента (Accept или Reject)
-            Incoming ack = await Receive(client, token).ConfigureAwait(false);
-            if (ack.Type == EMIProtocol.MessageType.Reject)
-                throw new EMIHandshakeException(ack.RejectReason, "peer rejected: " + ack.RejectText);
-            if (ack.Type != EMIProtocol.MessageType.Accept)
-                throw Fail(client, HandshakeRejectReason.MalformedHandshake, "expected client Accept", token);
-
-            return new Result { Negotiated = negotiated, PeerGameVersion = cli.GameVersion };
+            var reason = (HandshakeRejectReason)r.Take(1)[0];
+            string text = r.String() ?? "Rejected";
+            r.Finish();
+            if (!Enum.IsDefined(reason)) throw new InvalidDataException("Unknown rejection");
+            throw new EMIHandshakeException(reason, text);
         }
+        if (kind != expected) throw new InvalidDataException("Incorrect handshake phase");
+        Hello? result = null;
+        if (kind is MessageType.Hello or MessageType.Offer)
+            result = new(r.String() ?? throw new InvalidDataException(), r.Take(32).ToArray(),
+                (EMICapabilities)r.Int32(), (EMICapabilities)r.Int32(), r.Int32(), r.Int32(),
+                (PingModes)r.Take(1)[0], (PingMode)r.Take(1)[0], r.Take(1)[0] switch
+                { 0 => false, 1 => true, _ => throw new InvalidDataException() }, r.Int32(), r.Int32(), DecodeMigration(ref r));
+        r.Finish();
+        return result;
+    }
 
-        /// <summary>
-        /// Валидирует входящий Hello пира по локальной конфигурации.
-        /// Возвращает согласованные возможности (пересечение) либо бросает <see cref="RejectSignal"/>.
-        /// </summary>
-        private static EMICapabilities Validate(Config cfg, Incoming peer)
+    // Reliable delivery does not imply ordering. A peer can already be sending game
+    // messages when the final Ready is still in transit. Retain the original leases
+    // under the usual connection limits without dispatching anything before Ready.
+    private static async Task<Queue<INGCArray>?> WaitForReady(INetworkClient channel, int limit,
+        RpcLimits limits, CancellationToken token)
+    {
+        Queue<INGCArray>? early = null;
+        long bytes = 0;
+        try
         {
-            // 1. Версия протокола библиотеки — строгое равенство.
-            if (peer.ProtocolVersion != EMIProtocol.ProtocolVersion)
-                throw new RejectSignal(HandshakeRejectReason.LibraryVersionMismatch,
-                    $"library protocol version mismatch: local={EMIProtocol.ProtocolVersion}, peer={peer.ProtocolVersion}");
-
-            // 2. Версия игры — по выбранной политике.
-            ValidateGameVersion(cfg, peer.GameVersion);
-
-            // 3. Обязательные для нас возможности должны быть у пира.
-            var missing = cfg.RequiredCapabilities & ~peer.Capabilities;
-            if (missing != EMICapabilities.None)
-                throw new RejectSignal(HandshakeRejectReason.RequiredCapabilityMissing,
-                    $"peer is missing required capability(ies): {missing}");
-
-            // 4. Согласованный набор — пересечение поддерживаемого обеими сторонами.
-            return cfg.LocalCapabilities & peer.Capabilities;
-        }
-
-        /// <summary>Проверка версии игры согласно <see cref="GameVersionPolicy"/>.</summary>
-        private static void ValidateGameVersion(Config cfg, string remote)
-        {
-            switch (cfg.GameVersionPolicy)
+            while (true)
             {
-                case GameVersionPolicy.Disabled:
-                    return;
-                case GameVersionPolicy.Exact:
-                    if (!string.Equals(cfg.GameVersion ?? "", remote ?? "", StringComparison.Ordinal))
-                        throw new RejectSignal(HandshakeRejectReason.GameVersionRejected,
-                            $"game version mismatch: local='{cfg.GameVersion}', peer='{remote}'");
-                    return;
-                case GameVersionPolicy.Custom:
-                    if (cfg.GameVersionValidator == null)
-                        throw new RejectSignal(HandshakeRejectReason.GameVersionRejected,
-                            "GameVersionPolicy.Custom set but no validator provided");
-                    bool ok;
-                    string reason;
-                    try
+                var packet = await channel.AcceptPacket(limit, token).ConfigureAwait(false);
+                bool keep = false;
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (packet.IsEmpty()) throw new IOException("Disconnected before Ready");
+                    int size = packet.Length - packet.Offset;
+                    if (size < 1 || size > limit) throw new InvalidDataException("Invalid early packet size");
+                    byte tag = packet.Bytes[packet.Offset];
+                    if (tag == (Magic & 255))
                     {
-                        ok = cfg.GameVersionValidator(cfg.GameVersion, remote, out reason);
+                        if (size > ControlLimit) throw new InvalidDataException("Oversized handshake");
+                        Decode(packet, MessageType.Ready);
+                        return early;
                     }
-                    catch (Exception ex)
-                    {
-                        // Кривая пользовательская политика не должна ронять коннект неведомо чем.
-                        throw new RejectSignal(HandshakeRejectReason.GameVersionRejected,
-                            "game version validator threw: " + ex.Message);
-                    }
-                    if (!ok)
-                        throw new RejectSignal(HandshakeRejectReason.GameVersionRejected,
-                            reason ?? "rejected by custom game version policy");
-                    return;
-                default:
-                    throw new RejectSignal(HandshakeRejectReason.GameVersionRejected,
-                        "unknown game version policy");
+                    if ((tag & 63) is < (byte)FrameKind.Call or > (byte)FrameKind.CloseAck)
+                        throw new InvalidDataException("Invalid early frame");
+                    if ((early?.Count ?? 0) >= limits.QueuedCalls || size > limits.QueuedBytes - bytes)
+                        throw new EMIHandshakeException(HandshakeRejectReason.ServerBusy, "Too much input before Ready");
+                    bytes += size;
+                    (early ??= new()).Enqueue(packet);
+                    keep = true;
+                }
+                finally { if (!keep) packet.Dispose(); }
             }
         }
-
-        /// <summary>Шлёт Reject пиру (best-effort) и бросает <see cref="EMIHandshakeException"/>.</summary>
-        private static EMIHandshakeException Fail(INetworkClient client, HandshakeRejectReason reason, string text, CancellationToken token)
+        catch
         {
-            try { Send(client, BuildReject(reason, text), token).GetAwaiter().GetResult(); }
-            catch { /* пир мог уже отвалиться — причину всё равно бросаем ниже */ }
-            return new EMIHandshakeException(reason, text);
+            if (early != null) foreach (var packet in early) packet.Dispose();
+            throw;
         }
+    }
 
-        // ---- Сборка пакетов ----
-
-        private static EasyArray BuildHello(Config cfg)
+    public static async Task<(INetworkClient, ConnectionSettings, Queue<INGCArray>?)> Run(
+        INetworkClient raw, NetworkConfiguration config, NetworkOptions options,
+        BufferBudget buffers, bool server, CancellationToken token, Action? beforeReady)
+    {
+        var local = Local(raw, config, options);
+        var channel = raw;
+        try
         {
-            byte[] gv = string.IsNullOrEmpty(cfg.GameVersion)
-                ? Array.Empty<byte>()
-                : Encoding.UTF8.GetBytes(cfg.GameVersion);
-            if (gv.Length > MaxTextBytes)
-                throw new EMIHandshakeException(HandshakeRejectReason.MalformedHandshake,
-                    $"game version too long ({gv.Length} > {MaxTextBytes} bytes)");
-
-            int size = PrefixSize + HelloBodySize + 2 + gv.Length;
-            var arr = new EasyArray(size);
-            byte[] b = arr.Bytes;
-            Prefix.PackUP(b, 0, EMIProtocol.Magic, (byte)EMIProtocol.MessageType.Hello);
-            HelloBody.PackUP(b, PrefixSize, EMIProtocol.ProtocolVersion, (ulong)cfg.LocalCapabilities);
-            int p = PrefixSize + HelloBodySize;
-            b[p++] = (byte)(gv.Length & 0xFF);
-            b[p++] = (byte)((gv.Length >> 8) & 0xFF);
-            if (gv.Length > 0) Buffer.BlockCopy(gv, 0, b, p, gv.Length);
-            return arr;
-        }
-
-        private static EasyArray BuildAccept()
-        {
-            var arr = new EasyArray(PrefixSize);
-            Prefix.PackUP(arr.Bytes, 0, EMIProtocol.Magic, (byte)EMIProtocol.MessageType.Accept);
-            return arr;
-        }
-
-        private static EasyArray BuildReject(HandshakeRejectReason reason, string text)
-        {
-            byte[] tb = string.IsNullOrEmpty(text) ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(text);
-            if (tb.Length > MaxTextBytes) // причина диагностическая — просто подрезаем
+            if (raw is IReceiveSizeLimit limit) limit.MaxPacketSize = ControlLimit;
+            if (!server) await raw.Send(new EasyArray(Encode(MessageType.Hello, local)), true, token).ConfigureAwait(false);
+            var remote = await Receive(raw, server ? MessageType.Hello : MessageType.Offer, token).ConfigureAwait(false);
+            var chosen = Choose(local, remote!, options, server);
+            if (server)
             {
-                var cut = new byte[MaxTextBytes];
-                Buffer.BlockCopy(tb, 0, cut, 0, MaxTextBytes);
-                tb = cut;
+                await raw.Send(new EasyArray(Encode(MessageType.Offer, local)), true, token).ConfigureAwait(false);
+                await Receive(raw, MessageType.Confirm, token).ConfigureAwait(false);
             }
-
-            int size = PrefixSize + 1 + 2 + tb.Length;
-            var arr = new EasyArray(size);
-            byte[] b = arr.Bytes;
-            Prefix.PackUP(b, 0, EMIProtocol.Magic, (byte)EMIProtocol.MessageType.Reject);
-            int p = PrefixSize;
-            b[p++] = (byte)reason;
-            b[p++] = (byte)(tb.Length & 0xFF);
-            b[p++] = (byte)((tb.Length >> 8) & 0xFF);
-            if (tb.Length > 0) Buffer.BlockCopy(tb, 0, b, p, tb.Length);
-            return arr;
-        }
-
-        // ---- IO ----
-
-        private static async Task Send(INetworkClient client, EasyArray packet, CancellationToken token)
-        {
-            await client.Send(packet, true, token).ConfigureAwait(false);
-        }
-
-        private static async Task<Incoming> Receive(INetworkClient client, CancellationToken token)
-        {
-            var recv = await client.AcceptPacket(HandshakeMax, token).ConfigureAwait(false);
-            try { token.ThrowIfCancellationRequested(); return Parse(recv); }
-            finally { recv.Dispose(); }
-        }
-
-        /// <summary>
-        /// Разбирает входящий handshake-пакет. Бросает <see cref="EMIHandshakeException"/>
-        /// при разрыве/мусоре/не-EMI пире (Reject такому слать бессмысленно).
-        /// </summary>
-        private static Incoming Parse(INGCArray recv)
-        {
-            if (recv.IsEmpty())
-                throw new EMIHandshakeException(HandshakeRejectReason.MalformedHandshake,
-                    "peer disconnected during handshake");
-
-            byte[] b = recv.Bytes;
-            int o = recv.Offset;
-            int len = recv.Length - o;
-            int end = o + len;
-
-            if (len < PrefixSize)
-                throw new EMIHandshakeException(HandshakeRejectReason.MalformedHandshake, "handshake packet too short");
-
-            Prefix.UnPack(b, o, out ushort magic, out byte rawType);
-            if (magic != EMIProtocol.Magic)
-                throw new EMIHandshakeException(HandshakeRejectReason.MalformedHandshake,
-                    $"invalid handshake magic 0x{magic:X4}");
-
-            var type = (EMIProtocol.MessageType)rawType;
-            int p = o + PrefixSize;
-            var msg = new Incoming { Type = type };
-
-            switch (type)
+            else await raw.Send(new EasyArray(Encode(MessageType.Confirm)), true, token).ConfigureAwait(false);
+            if (chosen.Compression || chosen.Encryption)
             {
-                case EMIProtocol.MessageType.Hello:
-                    if (len < PrefixSize + HelloBodySize + 2)
-                        throw new EMIHandshakeException(HandshakeRejectReason.MalformedHandshake, "Hello truncated");
-                    HelloBody.UnPack(b, p, out byte proto, out ulong caps);
-                    p += HelloBodySize;
-                    int gvLen = b[p] | (b[p + 1] << 8);
-                    p += 2;
-                    if (p + gvLen > end)
-                        throw new EMIHandshakeException(HandshakeRejectReason.MalformedHandshake, "Hello game version truncated");
-                    msg.ProtocolVersion = proto;
-                    msg.Capabilities = (EMICapabilities)caps;
-                    msg.GameVersion = gvLen > 0 ? Encoding.UTF8.GetString(b, p, gvLen) : "";
-                    return msg;
-
-                case EMIProtocol.MessageType.Accept:
-                    return msg;
-
-                case EMIProtocol.MessageType.Reject:
-                    if (len < PrefixSize + 1 + 2)
-                        throw new EMIHandshakeException(HandshakeRejectReason.MalformedHandshake, "Reject truncated");
-                    msg.RejectReason = (HandshakeRejectReason)b[p++];
-                    int tLen = b[p] | (b[p + 1] << 8);
-                    p += 2;
-                    if (p + tLen > end)
-                        throw new EMIHandshakeException(HandshakeRejectReason.MalformedHandshake, "Reject text truncated");
-                    msg.RejectText = tLen > 0 ? Encoding.UTF8.GetString(b, p, tLen) : "";
-                    return msg;
-
-                default:
-                    throw new EMIHandshakeException(HandshakeRejectReason.MalformedHandshake,
-                        $"unknown handshake message type {rawType}");
+                var exchange = options.KeyExchange?.Invoke() ?? (!chosen.Encryption ? (IKeyExchange)NoKeyExchange.Instance :
+                    server ? RsaKeyExchange.CreateServer() : RsaKeyExchange.CreateClient());
+                using var owner = exchange as IDisposable;
+                if (exchange.ProducesKey != chosen.Encryption) throw new InvalidDataException("Encryption strategy mismatch");
+                var setup = server
+                    ? await MiddlewareNetworkClient.PerformServerHandshake(raw, chosen.Compression, exchange, token).ConfigureAwait(false)
+                    : await MiddlewareNetworkClient.PerformClientHandshake(raw, chosen.Compression, exchange, token).ConfigureAwait(false);
+                if (setup.Error != null) throw new InvalidDataException(setup.Error);
+                var middleware = MiddlewareNetworkClient.FromHandshake(raw, setup.Middlewares);
+                middleware.UseBudget(buffers);
+                channel = middleware;
             }
+            if (raw is IReceiveSizeLimit final) final.MaxPacketSize = chosen.ReceiveLimit + chosen.Overhead;
+            if (raw is ITransportFeatures features) features.UseSessionKeepAlive();
+            Queue<INGCArray>? early = null;
+            if (server)
+            {
+                beforeReady?.Invoke();
+                await channel.Send(new EasyArray(Encode(MessageType.Ready)), true, token).ConfigureAwait(false);
+            }
+            else early = await WaitForReady(channel, chosen.ReceiveLimit, options.Limits, token).ConfigureAwait(false);
+            return (channel, chosen, early);
         }
-
-        /// <summary>Разобранный входящий handshake-пакет.</summary>
-        private struct Incoming
+        catch (Exception ex) when (ex is EMIHandshakeException or InvalidDataException or ArgumentException)
         {
-            public EMIProtocol.MessageType Type;
-            public byte ProtocolVersion;
-            public EMICapabilities Capabilities;
-            public string GameVersion;
-            public HandshakeRejectReason RejectReason;
-            public string RejectText;
+            var failure = ex as EMIHandshakeException ?? new EMIHandshakeException(
+                HandshakeRejectReason.MalformedHandshake, "Invalid handshake");
+            try { await channel.Send(new EasyArray(Encode(MessageType.Reject, rejection: failure)), true, token).ConfigureAwait(false); }
+            catch { /* The peer may have already closed. Keep the primary cause. */ }
+            throw failure;
         }
     }
 }

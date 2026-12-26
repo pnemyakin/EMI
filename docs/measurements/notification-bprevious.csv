@@ -1,0 +1,8 @@
+Methods,Order,RegisterAndDisposeBytes,ProxyBytes
+1,sorted,480,664
+16,sorted,880,784
+16,reverse,880,784
+128,sorted,4056,1680
+128,reverse,4056,1680
+512,sorted,14928,4752
+512,reverse,14928,4752

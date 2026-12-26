@@ -12,7 +12,7 @@ namespace EMI.Handshake
         /// </summary>
         Disabled = 0,
         /// <summary>
-        /// Побайтовое равенство версий (значение по умолчанию, если версия задана).
+        /// Точное совпадение версий. Политику нужно явно выбрать в NetworkOptions.
         /// Несовпадение → отказ с <see cref="HandshakeRejectReason.GameVersionRejected"/>.
         /// </summary>
         Exact = 1,

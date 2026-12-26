@@ -1,76 +1,47 @@
-﻿using System;
+#nullable enable
+namespace EMI.DebugLog;
 
-namespace EMI.DebugLog
+/// <summary>Local diagnostics. Exception details never go on the wire.</summary>
+public sealed class Logger
 {
-    using Headless;
-    /// <summary>
-    /// Для вывода отладочной информации
-    /// </summary>
-    public class Logger
+    public delegate void Message(Client? client, LogType type, DateTime time, string message);
+    public event Message? OnMessage;
+    internal Logger() { }
+
+    private static string SingleLine(string? value) => (value ?? "").Replace('\r', ' ').Replace('\n', ' ');
+
+    internal void Closed(Client peer, DisconnectInfo reason, string stage, Exception? error)
     {
-        /// <summary>
-        /// Вызывается когда EMI логирует сообщение
-        /// </summary>
-        /// <param name="client">клиент который вызвал сообщение или null если сервер</param>
-        /// <param name="type">тип сообщения</param>
-        /// <param name="time">время когда было сгенерировано сообщение</param>
-        /// <param name="message">текст сообщения</param>
-        public delegate void Message(Client client, LogType type, DateTime time, string message);
-        /// <summary>
-        /// Вызывается при создании сообщения
-        /// </summary>
-        public event Message OnMessage;
-        internal Logger()
+        if (OnMessage == null) return;
+        var level = reason.Code switch
         {
-
-        }
-
-        internal void Log(LogMessage message, params object[] format)
-        {
-#if !DEBUG
-            if (OnMessage == null) return;
-#endif
-            string msg = message.ArgCount > 0 ? message.Format(format) : message.Message;
-#if DEBUG
-            Console.WriteLine(string.Concat("EMI => ", message.Type.ToString(), " => ", msg));
-#endif
-            OnMessage?.Invoke(null, message.Type, DateTime.Now, msg);
-        }
-
-        internal void Log(Client client, LogMessage message, params object[] format)
-        {
-#if !DEBUG
-            if (OnMessage == null) return;
-#endif
-            string msg = message.ArgCount > 0 ? message.Format(format) : message.Message;
-#if DEBUG
-            Console.WriteLine(string.Concat("EMI => ", message.Type.ToString(), " => client: ", client.RemoteAddress, " => ", msg));
-#endif
-            OnMessage?.Invoke(client, message.Type, DateTime.Now, msg);
-        }
-
-
-        internal void Log(HeadlessHandler client, LogMessage message, params object[] format)
-        {
-#if !DEBUG
-            if (OnMessage == null) return;
-#endif
-            string msg = message.ArgCount > 0 ? message.Format(format) : message.Message;
-#if DEBUG
-            Console.WriteLine(string.Concat("EMI => ", message.Type.ToString(), " => client: ", client.ToString(), " => ", msg));
-#endif
-            OnMessage?.Invoke(null, message.Type, DateTime.Now, msg);
-        }
-
-        /// <summary>
-        /// Логирует предупреждение (публичный метод для использования из SyncInterface)
-        /// </summary>
-        public void LogWarning(string message)
-        {
-#if DEBUG
-            Console.WriteLine(string.Concat("EMI => Warning => ", message));
-#endif
-            OnMessage?.Invoke(null, LogType.Warning, DateTime.Now, message);
-        }
+            DisconnectCode.Normal or DisconnectCode.ServerStopped or DisconnectCode.HostTransfer => LogType.Message,
+            DisconnectCode.ProtocolViolation or DisconnectCode.InternalError or DisconnectCode.GuaranteeLost => LogType.CriticalError,
+            _ => LogType.Warning
+        };
+        string text = $"connection={peer.Id} transport={SingleLine(peer.Peer.Transport)} " +
+            $"version={SingleLine(peer.Settings?.RemoteVersion)} stage={SingleLine(stage)} " +
+            $"code={reason.Code} source={reason.Source} detail={SingleLine(reason.Explanation)}";
+        if (error != null) text += Environment.NewLine + error;
+        OnMessage?.Invoke(peer, level, DateTime.Now, text);
     }
+
+    internal void ContractMismatch(Client peer)
+    {
+        var log = OnMessage;
+        if (log == null) return;
+        var config = peer.Configuration;
+        string header = $"connection={peer.Id} transport={SingleLine(peer.Peer.Transport)} " +
+            $"stage=handshake code=ContractMismatch localHash={config.Hash} contracts={config.ContractHashes.Count}";
+        string list = config.FormatContracts();
+        log(peer, LogType.Warning, DateTime.Now, list.Length == 0 ? header : header + "\n" + list);
+    }
+
+    internal void Refused(Client peer, RpcWarning warning)
+    {
+        if (OnMessage == null) return;
+        OnMessage?.Invoke(peer, LogType.Warning, DateTime.Now, warning.ToString());
+    }
+
+    public void LogWarning(string message) => OnMessage?.Invoke(null, LogType.Warning, DateTime.Now, message);
 }

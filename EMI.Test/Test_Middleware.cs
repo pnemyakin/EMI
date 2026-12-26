@@ -37,7 +37,7 @@ namespace EMI.Test
 
             var compressed = lz4.ProcessOutgoing(data);
             Assert.AreEqual(1, compressed.Bytes[0], "Flag should be COMPRESSED (1)");
-            Assert.IsTrue(compressed.Length < data.Length, 
+            Assert.IsTrue(compressed.Length < data.Length,
                 $"Compressed ({compressed.Length}) should be smaller than original ({data.Length})");
 
             var decompressed = lz4.ProcessIncoming(compressed);
@@ -53,7 +53,7 @@ namespace EMI.Test
         {
             var lz4 = new LZ4Middleware { MinSizeToCompress = 32 };
             var rng = new Random(42);
-            
+
             // Test various sizes
             int[] sizes = { 1, 10, 50, 100, 255, 256, 500, 1000, 5000, 10000 };
             foreach (int size in sizes)
@@ -63,7 +63,7 @@ namespace EMI.Test
 
                 var compressed = lz4.ProcessOutgoing(data);
                 var decompressed = lz4.ProcessIncoming(compressed);
-                
+
                 AssertArraysEqual(data, decompressed, $"Failed for size {size}");
 
                 data.Dispose();
@@ -127,10 +127,10 @@ namespace EMI.Test
 
             var data = CreateTestArray(200, 0x55);
             var encrypted = aes.ProcessOutgoing(data);
-            
+
             // Encrypted should be different from original
             Assert.AreEqual(data.Length + 40, encrypted.Length, "Expected salt, sequence and tag");
-            
+
             var decrypted = peer.ProcessIncoming(encrypted);
             AssertArraysEqual(data, decrypted);
 
@@ -539,7 +539,7 @@ namespace EMI.Test
         {
             var lz4 = new LZ4Middleware { MinSizeToCompress = 0 };
             var data = CreateTestArray(1024, 0x42);
-            
+
             // Warmup
             for (int i = 0; i < 100; i++)
             {
@@ -574,7 +574,7 @@ namespace EMI.Test
             using var aes = new AesGcmMiddleware(key);
             using var peer = new AesGcmMiddleware(key);
             var data = CreateTestArray(1024, 0x42);
-            
+
             // Warmup
             for (int i = 0; i < 100; i++)
             {
@@ -666,7 +666,7 @@ namespace EMI.Test
             return key;
         }
 
-        private static void AssertArraysEqual(INGCArray expected, INGCArray actual, string message = null)
+        private static void AssertArraysEqual(INGCArray expected, INGCArray actual, string? message = null)
         {
             Assert.AreEqual(expected.Length, actual.Length,
                 $"Length mismatch: expected {expected.Length}, got {actual.Length}. {message}");
@@ -717,15 +717,15 @@ namespace EMI.Test
         public int SendByteSpeed => 0;
         public float DeliveredRate => 1.0f;
         public RandomDropType RandomDrop { get; set; }
-        
-        public event INetworkClientDisconnected Disconnected;
+
+        public event INetworkClientDisconnected? Disconnected;
 
         /// <summary>All packets sent through this client (raw bytes)</summary>
         public readonly List<byte[]> SentPackets = new List<byte[]>();
 
-        private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> _sendQueue;
-        private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> _recvQueue;
-        private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> _acceptQueue = 
+        private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]>? _sendQueue;
+        private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]>? _recvQueue;
+        private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> _acceptQueue =
             new System.Collections.Concurrent.ConcurrentQueue<byte[]>();
 
         /// <summary>

@@ -1,7 +1,7 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -16,8 +16,18 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EMI\EMI.csproj" />
-    <ProjectReference Include="..\EMI.SyncInteface\EMI.SyncInterface.csproj" />
-    <ProjectReference Include="..\EMI.NetTCPV3\EMI.NetTCPV3.csproj" />
+
+    <ProjectReference Include="..\EMI.NetTCP\EMI.NetTCP.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../../SmartPackager/SmartPackager.Generator/SmartPackager.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../EMI.Generator/EMI.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../EMI.NetStream/EMI.NetStream.csproj" />
+    <ProjectReference Include="../EMI.NetUDP/EMI.NetUDP.csproj" />
+    <ProjectReference Include="..\EMI.Batching\EMI.Batching.csproj" />
+    <ProjectReference Include="..\EMI.Replication\EMI.Replication.csproj" />
+  </ItemGroup>
 </Project>

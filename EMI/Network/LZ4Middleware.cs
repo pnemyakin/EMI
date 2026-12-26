@@ -25,6 +25,7 @@ namespace EMI.Network
         /// Минимальный размер пакета для сжатия. Пакеты меньше этого размера передаются как есть.
         /// По умолчанию 256 байт.
         /// </summary>
+        internal BufferBudget Budget { get; set; }
         public int MinSizeToCompress { get; set; } = 256;
 
         private const byte FLAG_RAW = 0;
@@ -37,59 +38,27 @@ namespace EMI.Network
         {
             int inputLen = input.Length - input.Offset;
 
-            if (inputLen < MinSizeToCompress)
+            if (inputLen >= MinSizeToCompress && inputLen > HEADER_SIZE_COMPRESSED)
             {
-                // Too small to compress — wrap with flag byte only
-                var output = new NGCArray(HEADER_SIZE_RAW + inputLen);
-                output.Bytes[0] = FLAG_RAW;
-                Buffer.BlockCopy(input.Bytes, input.Offset, output.Bytes, HEADER_SIZE_RAW, inputLen);
-                return output;
+                // Compression is useful only if the whole compressed frame fits in the raw envelope.
+                using var scratch = new PacketBuffer(checked(HEADER_SIZE_RAW + inputLen), Budget);
+                int maxSize = scratch.Length - HEADER_SIZE_COMPRESSED;
+                int n = LZ4Codec.Encode(input.Bytes, input.Offset, inputLen, scratch.Bytes, HEADER_SIZE_COMPRESSED, maxSize);
+                if (n > 0 && n < maxSize)
+                {
+                    var compressed = new PacketBuffer(HEADER_SIZE_COMPRESSED + n, Budget);
+                    compressed.Bytes[0] = FLAG_COMPRESSED;
+                    WriteInt32LE(compressed.Bytes, 1, inputLen);
+                    Buffer.BlockCopy(scratch.Bytes, HEADER_SIZE_COMPRESSED, compressed.Bytes, HEADER_SIZE_COMPRESSED, n);
+                    return compressed;
+                }
             }
-
-            // Try to compress using LZ4
-            int maxCompressedSize = LZ4Codec.MaximumOutputSize(inputLen);
-            var tempOutput = new NGCArray(HEADER_SIZE_COMPRESSED + maxCompressedSize);
-
-            int compressedSize = LZ4Codec.Encode(
-                input.Bytes, input.Offset, inputLen,
-                tempOutput.Bytes, HEADER_SIZE_COMPRESSED, maxCompressedSize);
-
-            if (compressedSize <= 0 || compressedSize >= inputLen)
-            {
-                // Compression didn't help — send raw
-                tempOutput.Dispose();
-                var rawOutput = new NGCArray(HEADER_SIZE_RAW + inputLen);
-                rawOutput.Bytes[0] = FLAG_RAW;
-                Buffer.BlockCopy(input.Bytes, input.Offset, rawOutput.Bytes, HEADER_SIZE_RAW, inputLen);
-                return rawOutput;
-            }
-
-            // Compression succeeded
-            tempOutput.Bytes[0] = FLAG_COMPRESSED;
-            WriteInt32LE(tempOutput.Bytes, 1, inputLen);
-
-            // Create right-sized output from pool
-            int totalSize = HEADER_SIZE_COMPRESSED + compressedSize;
-            if (tempOutput.Bytes.Length <= totalSize * 2)
-            {
-                // Temp buffer is close enough in size, reuse it
-                // Shrink Length via a wrapper
-                var finalOutput = new EasyArray(totalSize);
-                Buffer.BlockCopy(tempOutput.Bytes, 0, finalOutput.Bytes, 0, totalSize);
-                tempOutput.Dispose();
-                return finalOutput;
-            }
-            else
-            {
-                // Copy to right-sized pool buffer
-                var finalOutput = new NGCArray(totalSize);
-                Buffer.BlockCopy(tempOutput.Bytes, 0, finalOutput.Bytes, 0, totalSize);
-                tempOutput.Dispose();
-                return finalOutput;
-            }
+            var output = new PacketBuffer(checked(HEADER_SIZE_RAW + inputLen), Budget);
+            output.Bytes[0] = FLAG_RAW;
+            Buffer.BlockCopy(input.Bytes, input.Offset, output.Bytes, HEADER_SIZE_RAW, inputLen);
+            return output;
         }
 
-        /// <inheritdoc/>
         public INGCArray ProcessIncoming(INGCArray input) => ProcessIncoming(input, 64 * 1024 * 1024);
 
         internal INGCArray ProcessIncoming(INGCArray input, int maxSize)
@@ -106,7 +75,7 @@ namespace EMI.Network
                 // Raw packet — strip flag byte
                 int dataLen = inputLen - HEADER_SIZE_RAW;
                 if (dataLen > maxSize) throw new InvalidOperationException("LZ4 packet too large");
-                var output = new NGCArray(dataLen);
+                var output = new PacketBuffer(dataLen, Budget);
                 Buffer.BlockCopy(input.Bytes, input.Offset + HEADER_SIZE_RAW, output.Bytes, 0, dataLen);
                 return output;
             }
@@ -120,10 +89,12 @@ namespace EMI.Network
                 if (originalSize <= 0 || originalSize > maxSize || originalSize > 255L * (inputLen - HEADER_SIZE_COMPRESSED))
                     throw new InvalidOperationException($"LZ4Middleware: invalid original size {originalSize}");
 
-                var output = new NGCArray(originalSize);
-                int decompressedSize = LZ4Codec.Decode(
+                var output = new PacketBuffer(originalSize, Budget);
+                int decompressedSize;
+                try { decompressedSize = LZ4Codec.Decode(
                     input.Bytes, input.Offset + HEADER_SIZE_COMPRESSED, inputLen - HEADER_SIZE_COMPRESSED,
-                    output.Bytes, 0, originalSize);
+                    output.Bytes, 0, originalSize); }
+                catch { output.Dispose(); throw; }
 
                 if (decompressedSize != originalSize)
                 {

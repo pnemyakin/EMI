@@ -1,0 +1,5 @@
+Runtime,Case,Fields,Inventory,Name,Player,Others,WireBytes
+JIT,ASCII,56,224,48,328,0,240
+JIT,Cyrillic,56,224,32,312,0,240
+AOT,ASCII,56,224,48,328,0,240
+AOT,Cyrillic,56,224,32,312,0,240

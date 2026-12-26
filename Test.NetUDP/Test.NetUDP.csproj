@@ -1,7 +1,7 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -16,7 +16,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EMI\EMI.csproj" />
+    <ProjectReference Include="..\EMI.NetStream\EMI.NetStream.csproj" />
     <ProjectReference Include="..\EMI.NetUDP\EMI.NetUDP.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../EMI.Generator/EMI.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
 </Project>

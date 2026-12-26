@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>EMI.NetTCP</RootNamespace>
+    <AssemblyName>EMI.NetTCP</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SocketEndpoint.cs" Link="SocketEndpoint.cs" />
+    <ProjectReference Include="..\EMI\EMI.csproj" />
+  </ItemGroup>
+
+</Project>

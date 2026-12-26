@@ -1,0 +1,12 @@
+role=get protocol=tcp bytes=134217728 chunkKiB=1024 window=2 seconds=0.5683 Mbit/s=1889.51 firstMs=68.18 maxGapMs=9.22 cpuMs=750.0 shots=36 replyMs=0.246/2.214/4.216 verified=true writes=168 wire=5655 errors=0
+role=host protocol=tcp cpuMs=875.0 closed=Normal writes=16554 wire=134319937 errors=0
+role=get protocol=udp bytes=134217728 chunkKiB=1024 window=2 seconds=1.0602 Mbit/s=1012.79 firstMs=76.66 maxGapMs=21.42 cpuMs=1718.8 shots=66 replyMs=0.419/0.763/13.691 verified=true writes=6504 wire=209913 errors=0 rto=0 feedback=0 duplicates=0 acks=6310 lastRttMs=1.000 maxDatagram=1400
+role=host protocol=udp cpuMs=1500.0 closed=Normal writes=98044 wire=136868735 errors=0 rto=0 feedback=0 duplicates=0 acks=179 lastRttMs=0.000 maxDatagram=1400
+role=get protocol=tcp bytes=134217728 chunkKiB=1024 window=2 seconds=0.6077 Mbit/s=1766.96 firstMs=67.43 maxGapMs=28.48 cpuMs=765.6 shots=38 replyMs=0.239/1.743/3.971 verified=true writes=170 wire=5679 errors=0
+role=host protocol=tcp cpuMs=875.0 closed=Normal writes=16556 wire=134319977 errors=0
+role=get protocol=udp bytes=134217728 chunkKiB=1024 window=2 seconds=1.0438 Mbit/s=1028.71 firstMs=74.08 maxGapMs=9.92 cpuMs=1593.8 shots=66 replyMs=0.408/1.071/7.163 verified=true writes=6492 wire=209529 errors=0 rto=0 feedback=0 duplicates=0 acks=6298 lastRttMs=0.000 maxDatagram=1400
+role=host protocol=udp cpuMs=1671.9 closed=Normal writes=98064 wire=136869367 errors=0 rto=0 feedback=0 duplicates=0 acks=199 lastRttMs=1.000 maxDatagram=1400
+role=get protocol=tcp bytes=134217728 chunkKiB=1024 window=2 seconds=0.5912 Mbit/s=1816.14 firstMs=68.79 maxGapMs=17.24 cpuMs=828.1 shots=38 replyMs=0.312/2.405/3.005 verified=true writes=170 wire=5679 errors=0
+role=host protocol=tcp cpuMs=796.9 closed=Normal writes=16556 wire=134319977 errors=0
+role=get protocol=udp bytes=134217728 chunkKiB=1024 window=2 seconds=1.2638 Mbit/s=849.63 firstMs=119.84 maxGapMs=20.23 cpuMs=1562.5 shots=78 replyMs=0.609/2.357/8.527 verified=true writes=6534 wire=210765 errors=0 rto=0 feedback=0 duplicates=0 acks=6328 lastRttMs=1.000 maxDatagram=1400
+role=host protocol=udp cpuMs=2171.9 closed=Normal writes=98075 wire=136868387 errors=0 rto=0 feedback=0 duplicates=0 acks=199 lastRttMs=1.000 maxDatagram=1400

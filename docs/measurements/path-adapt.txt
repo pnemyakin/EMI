@@ -1,0 +1,28 @@
+1000 100 30 0 0 32 0
+MiB=32 seconds=0.987 Mbit/s=271.90 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=259.58 maxGapMs=212.71 processCpuMs=2234.4 rto=0 feedback=0 duplicates=0 acks=1621 rttMeanMs=37.78 rttMaxMs=55.00
+MiB=32 seconds=0.978 Mbit/s=274.59 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=257.89 maxGapMs=208.20 processCpuMs=1750.0 rto=0 feedback=0 duplicates=0 acks=1619 rttMeanMs=41.00 rttMaxMs=50.00
+MiB=32 seconds=0.997 Mbit/s=269.11 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=249.27 maxGapMs=210.71 processCpuMs=1734.4 rto=0 feedback=0 duplicates=0 acks=1627 rttMeanMs=40.11 rttMaxMs=51.00
+1000 100 30 0.1 0 16 0
+MiB=16 seconds=0.698 Mbit/s=192.28 downDropped=10 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=13 firstMs=256.71 maxGapMs=227.03 processCpuMs=1187.5 rto=8 feedback=5 duplicates=3 acks=830 rttMeanMs=42.00 rttMaxMs=49.00
+MiB=16 seconds=0.757 Mbit/s=177.25 downDropped=10 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=12 firstMs=240.00 maxGapMs=279.54 processCpuMs=828.1 rto=7 feedback=5 duplicates=2 acks=819 rttMeanMs=41.60 rttMaxMs=46.00
+MiB=16 seconds=0.747 Mbit/s=179.67 downDropped=10 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=12 firstMs=244.29 maxGapMs=262.03 processCpuMs=1109.4 rto=7 feedback=5 duplicates=2 acks=816 rttMeanMs=35.40 rttMaxMs=38.00
+1000 100 30 0 0 16 8
+MiB=16 seconds=1.402 Mbit/s=95.74 downDropped=0 upDropped=0 downQueueDrops=951 upQueueDrops=0 repeatFragments=961 firstMs=356.09 maxGapMs=681.53 processCpuMs=1546.9 rto=911 feedback=50 duplicates=10 acks=875 rttMeanMs=44.40 rttMaxMs=50.00
+MiB=16 seconds=1.676 Mbit/s=80.08 downDropped=0 upDropped=0 downQueueDrops=1434 upQueueDrops=0 repeatFragments=1454 firstMs=354.65 maxGapMs=678.78 processCpuMs=1921.9 rto=1348 feedback=106 duplicates=20 acks=896 rttMeanMs=38.40 rttMaxMs=44.00
+MiB=16 seconds=1.585 Mbit/s=84.69 downDropped=0 upDropped=0 downQueueDrops=1317 upQueueDrops=0 repeatFragments=1340 firstMs=306.87 maxGapMs=722.44 processCpuMs=1593.8 rto=1245 feedback=95 duplicates=23 acks=882 rttMeanMs=43.00 rttMaxMs=55.00
+100 100 30 0 0 16 0
+MiB=16 seconds=1.686 Mbit/s=79.58 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=230.94 maxGapMs=713.23 processCpuMs=609.4 rto=0 feedback=0 duplicates=0 acks=910 rttMeanMs=47.00 rttMaxMs=60.00
+MiB=16 seconds=1.708 Mbit/s=78.60 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=247.81 maxGapMs=721.08 processCpuMs=328.1 rto=0 feedback=0 duplicates=0 acks=916 rttMeanMs=48.20 rttMaxMs=60.00
+MiB=16 seconds=1.740 Mbit/s=77.13 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=231.56 maxGapMs=751.07 processCpuMs=406.2 rto=0 feedback=0 duplicates=0 acks=916 rttMeanMs=44.60 rttMaxMs=47.00
+1000 100 30 0 0.1 16 0
+MiB=16 seconds=0.613 Mbit/s=218.80 downDropped=0 upDropped=1 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=258.55 maxGapMs=196.32 processCpuMs=828.1 rto=0 feedback=0 duplicates=0 acks=814 rttMeanMs=42.20 rttMaxMs=53.00
+MiB=16 seconds=0.612 Mbit/s=219.26 downDropped=0 upDropped=1 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=246.81 maxGapMs=214.37 processCpuMs=875.0 rto=0 feedback=0 duplicates=0 acks=813 rttMeanMs=40.20 rttMaxMs=60.00
+MiB=16 seconds=0.645 Mbit/s=208.15 downDropped=0 upDropped=1 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=230.07 maxGapMs=222.95 processCpuMs=1359.4 rto=0 feedback=0 duplicates=0 acks=820 rttMeanMs=35.80 rttMaxMs=39.00
+1000 10 30 0 0 16 0
+MiB=16 seconds=0.631 Mbit/s=212.64 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=260.41 maxGapMs=213.83 processCpuMs=984.4 rto=0 feedback=0 duplicates=0 acks=818 rttMeanMs=42.00 rttMaxMs=50.00
+MiB=16 seconds=0.660 Mbit/s=203.32 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=261.45 maxGapMs=223.84 processCpuMs=1328.1 rto=0 feedback=0 duplicates=0 acks=815 rttMeanMs=39.40 rttMaxMs=51.00
+MiB=16 seconds=0.737 Mbit/s=182.08 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=247.87 maxGapMs=278.12 processCpuMs=828.1 rto=0 feedback=0 duplicates=0 acks=821 rttMeanMs=39.60 rttMaxMs=49.00
+1000 100 30 0.1 0.1 16 0
+MiB=16 seconds=0.777 Mbit/s=172.70 downDropped=10 upDropped=1 downQueueDrops=0 upQueueDrops=0 repeatFragments=12 firstMs=259.53 maxGapMs=279.13 processCpuMs=1437.5 rto=7 feedback=5 duplicates=2 acks=829 rttMeanMs=45.20 rttMaxMs=53.00
+MiB=16 seconds=0.684 Mbit/s=196.30 downDropped=10 upDropped=1 downQueueDrops=0 upQueueDrops=0 repeatFragments=14 firstMs=244.37 maxGapMs=221.59 processCpuMs=968.8 rto=8 feedback=6 duplicates=4 acks=825 rttMeanMs=39.40 rttMaxMs=51.00
+MiB=16 seconds=0.746 Mbit/s=179.96 downDropped=10 upDropped=1 downQueueDrops=0 upQueueDrops=0 repeatFragments=12 firstMs=230.13 maxGapMs=293.36 processCpuMs=1203.1 rto=7 feedback=5 duplicates=2 acks=823 rttMeanMs=36.40 rttMaxMs=37.00

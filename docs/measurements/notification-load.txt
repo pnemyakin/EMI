@@ -1,0 +1,25 @@
+input=copy calls=512 bytes=65472 allocated=33916552 copiedBytes=33521664 offset=0 peakPool=65536 retainedPool=0 retainedArray=33521664 returns=512 ms=20.070
+input=released calls=512 bytes=65472 allocated=348160 copiedBytes=0 offset=6 peakPool=65536 retainedPool=0 retainedArray=0 returns=512 ms=5.095
+input=owned calls=512 bytes=65472 allocated=32809760 copiedBytes=0 offset=6 peakPool=33554432 retainedPool=33554432 retainedArray=0 returns=512 ms=16.115
+input=borrowed calls=512 bytes=65472 allocated=307200 copiedBytes=0 offset=6 peakPool=65536 retainedPool=0 retainedArray=0 returns=512 ms=4.878
+verified=2148532261 transport=tcp channels=download mode=manual window=3 limit=65536 seconds=4.7237 Mbit/s=3638.77 cpuMs=9218.75 allocated=63747880 peakHeld=442368 shots=300 moves=6000 sends= wire= batched= repeats=
+ms p50/p95/p99 shotStart=0.106/0.166/0.207 shotReply=0.154/0.265/0.473 moveStart=0.086/0.140/0.172
+verified=2148532261 transport=udp channels=download mode=timer window=3 limit=65536 seconds=20.1707 Mbit/s=852.14 cpuMs=33859.38 allocated=118306376 peakHeld=425152 shots=1318 moves=26360 sends= wire= batched= repeats=
+ms p50/p95/p99 shotStart=0.447/0.765/0.865 shotReply=0.501/0.821/0.927 moveStart=0.434/0.754/0.852
+objects,visibleEach,changed,rounds,reads,bodyBytes,setupAllocated,updateAllocated,updateMs
+1000,64,8,300,2400,130800,253560,864000,17.75
+100000,64,8,300,2400,130800,20533616,871728,17.17
+1000,64,8,300,2400,130800,253784,865048,19.35
+100000,64,8,300,2400,130800,20527224,864000,17.55
+
+SteamProbe JIT and NativeAOT (simulated)
+PASS unmanaged Steam callback 712 bytes
+Echo OK 127.0.0.1#45478
+Echo OK steam:100
+Echo OK 127.0.0.1#45478
+PASS simulated P2P + TCP, accepted=1, refused=1, max=524288, fast=1, polls=97
+PASS unmanaged Steam callback 712 bytes
+Echo OK 127.0.0.1#45478
+Echo OK steam:100
+Echo OK 127.0.0.1#45478
+PASS simulated P2P + TCP, accepted=1, refused=1, max=524288, fast=1, polls=91

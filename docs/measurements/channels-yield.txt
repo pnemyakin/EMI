@@ -1,0 +1,24 @@
+verified=268435493 transport=tcp channels=independent mode=off window=1 limit=1048640 seconds=0.9393 Mbit/s=2286.33 cpuMs=2250.00 allocated=38071616 peakHeld=4194320 shots=257 moves=5140 sends=38422 wire=268733865 batched=0 repeats=
+ms p50/p95/p99 shotStart=0.971/1.402/1.541 shotReply=1.025/1.452/1.645 moveStart=0.642/1.093/1.362
+verified=268435493 transport=tcp channels=shared mode=off window=1 limit=1048640 seconds=0.9638 Mbit/s=2228.21 cpuMs=2140.62 allocated=36164928 peakHeld=3162112 shots=257 moves=5140 sends=38422 wire=268733865 batched=0 repeats=
+ms p50/p95/p99 shotStart=3.125/4.176/4.802 shotReply=3.232/4.339/4.921 moveStart=0.686/1.155/1.506
+verified=268435493 transport=udp channels=independent mode=off window=1 limit=1048640 seconds=2.2018 Mbit/s=975.34 cpuMs=5921.88 allocated=63059056 peakHeld=3176464 shots=257 moves=5140 sends=201497 wire=273892186 batched=0 repeats=0
+ms p50/p95/p99 shotStart=1.214/1.535/2.341 shotReply=1.269/1.591/2.396 moveStart=0.810/1.285/1.755
+verified=268435493 transport=udp channels=shared mode=off window=1 limit=1048640 seconds=2.1516 Mbit/s=998.09 cpuMs=6093.75 allocated=61129552 peakHeld=3176480 shots=257 moves=5140 sends=201496 wire=273892154 batched=0 repeats=0
+ms p50/p95/p99 shotStart=7.765/8.468/9.558 shotReply=7.873/8.588/10.039 moveStart=0.792/1.264/1.465
+verified=268435493 transport=tcp channels=independent mode=off window=1 limit=1048640 seconds=0.9235 Mbit/s=2325.30 cpuMs=2234.38 allocated=33879264 peakHeld=3162112 shots=257 moves=5140 sends=38422 wire=268733865 batched=0 repeats=
+ms p50/p95/p99 shotStart=0.878/1.225/1.762 shotReply=0.929/1.276/1.846 moveStart=0.571/0.956/1.274
+verified=268435493 transport=tcp channels=shared mode=off window=1 limit=1048640 seconds=0.8230 Mbit/s=2609.41 cpuMs=1968.75 allocated=36172208 peakHeld=3162112 shots=257 moves=5140 sends=38422 wire=268733865 batched=0 repeats=
+ms p50/p95/p99 shotStart=2.769/3.225/3.704 shotReply=2.850/3.355/3.771 moveStart=0.548/0.896/1.189
+verified=268435493 transport=udp channels=independent mode=off window=1 limit=1048640 seconds=2.1392 Mbit/s=1003.88 cpuMs=6265.62 allocated=64084032 peakHeld=3176464 shots=257 moves=5140 sends=201494 wire=273890739 batched=0 repeats=0
+ms p50/p95/p99 shotStart=1.170/1.450/1.846 shotReply=1.221/1.510/1.929 moveStart=0.783/1.247/1.543
+verified=268435493 transport=udp channels=shared mode=off window=1 limit=1048640 seconds=2.2009 Mbit/s=975.74 cpuMs=5828.12 allocated=65406040 peakHeld=3176480 shots=257 moves=5140 sends=201495 wire=273892139 batched=0 repeats=0
+ms p50/p95/p99 shotStart=7.904/8.956/9.614 shotReply=8.023/9.097/9.755 moveStart=0.840/1.342/1.650
+verified=268435493 transport=tcp channels=independent mode=off window=1 limit=1048640 seconds=0.8613 Mbit/s=2493.26 cpuMs=2125.00 allocated=35947192 peakHeld=5259264 shots=257 moves=5140 sends=38422 wire=268733865 batched=0 repeats=
+ms p50/p95/p99 shotStart=0.948/1.150/1.333 shotReply=1.001/1.215/1.378 moveStart=0.621/0.974/1.130
+verified=268435493 transport=tcp channels=shared mode=off window=1 limit=1048640 seconds=0.8815 Mbit/s=2436.27 cpuMs=2109.38 allocated=37251232 peakHeld=3162112 shots=257 moves=5140 sends=38422 wire=268733865 batched=0 repeats=
+ms p50/p95/p99 shotStart=2.947/3.389/3.796 shotReply=3.051/3.508/3.881 moveStart=0.623/0.996/1.265
+verified=268435493 transport=udp channels=independent mode=off window=1 limit=1048640 seconds=2.1383 Mbit/s=1004.30 cpuMs=5734.38 allocated=59957376 peakHeld=3176464 shots=257 moves=5140 sends=201492 wire=273890675 batched=0 repeats=0
+ms p50/p95/p99 shotStart=1.204/1.484/2.277 shotReply=1.259/1.540/2.333 moveStart=0.802/1.251/1.589
+verified=268435493 transport=udp channels=shared mode=off window=1 limit=1048640 seconds=2.1849 Mbit/s=982.89 cpuMs=6218.75 allocated=69596056 peakHeld=3176480 shots=257 moves=5140 sends=201494 wire=273890739 batched=0 repeats=0
+ms p50/p95/p99 shotStart=7.851/8.669/9.514 shotReply=7.969/8.849/9.652 moveStart=0.820/1.277/1.457

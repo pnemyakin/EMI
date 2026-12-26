@@ -1,22 +1,15 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
-
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
-
   <ItemGroup>
-    <ProjectReference Include="..\EMI.NetTCPV3\EMI.NetTCPV3.csproj" />
-    <ProjectReference Include="..\EMI.NetStream\EMI.NetStream.csproj" />
-    <ProjectReference Include="..\EMI\EMI.csproj" />
+    <ProjectReference Include="../EMI.NetStream/EMI.NetStream.csproj" />
+    <ProjectReference Include="../EMI.NetTCP/EMI.NetTCP.csproj" />
   </ItemGroup>
-
-  <ItemGroup>
-    <None Update="server.bat">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-  </ItemGroup>
-
 </Project>

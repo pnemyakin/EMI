@@ -30,5 +30,9 @@ namespace EMI
         /// </summary>
         /// <param name="call">замыкание, выполняющее распаковку аргументов и пользовательский обработчик</param>
         void Post(Action call);
+
+        // Existing custom dispatchers receive the same callback. Built-in dispatchers
+        // can pass the invocation through without allocating a bound delegate.
+        internal void PostInvocation(RpcInvocation invocation) => Post(invocation.Posted.Start);
     }
 }

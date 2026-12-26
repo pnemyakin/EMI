@@ -1,114 +1,93 @@
-﻿using EMI.Indicators;
-using System;
-using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
+using EMI.NGC;
 
-namespace EMI.NetStream
+namespace EMI.NetStream;
+
+public static class FileDownloader
 {
-    /// <summary>
-    /// Клиент для загрузки файлов с удалённого <see cref="FilesHost"/>.
-    /// </summary>
-    public static class FileDownloader
+    public readonly record struct DownloadProgress(long TotalLength, long DownloadedLength)
     {
-        /// <summary>
-        /// Информация о прогрессе загрузки.
-        /// </summary>
-        public struct DownloadProgress
-        {
-            /// <summary>Полный размер файла в байтах.</summary>
-            public long TotalLength;
-            /// <summary>Сколько байт уже загружено.</summary>
-            public long DownloadedLength;
-            /// <summary>Прогресс в процентах (0–100).</summary>
-            public double Percent;
+        public double Percent => TotalLength > 0 ? 100.0 * DownloadedLength / TotalLength : 100;
+    }
 
-            /// <inheritdoc/>
-            public override string ToString()
-            {
-                return $"TotalLength: {TotalLength / 1024} KB | Downloaded: {DownloadedLength / 1024} KB | {Math.Round(Percent, 2)}%";
-            }
+    private static async Task ReleaseLateOpen(Client client, Task<long> request)
+    {
+        try
+        {
+            long address = await request.ConfigureAwait(false);
+            if (address > 0 && client.IsConnect)
+                await IRemoteStreamRpc.Remote(client, new(address)).Close().ConfigureAwait(false);
         }
+        catch { /* The host expires unclaimed opens and cleans up on disconnect. */ }
+    }
 
-        /// <summary>
-        /// Скачать файл по сети.
-        /// </summary>
-        /// <param name="client">EMI-клиент, подключённый к хосту</param>
-        /// <param name="hostId">Идентификатор <see cref="FilesHost"/></param>
-        /// <param name="fileName">Имя файла на хосте</param>
-        /// <param name="destination">Поток для записи скачанного файла</param>
-        /// <param name="progress">Колбэк прогресса (вызывается из async-контекста)</param>
-        /// <param name="chunkSize">
-        /// Размер одного RPC-чанка в байтах (4 МБ по умолчанию).
-        /// Каждый чанк — один RPC-вызов, который на UDP-транспорте разбивается
-        /// на MTU-фрагменты с надёжной доставкой. С SACK + delayed ACK + proportional CWND
-        /// протокол стабильно держит 4 МБ ≈ 2900 фрагментов.
-        /// </param>
-        /// <param name="cancellationToken">Токен отмены</param>
-        /// <returns><c>true</c> если файл найден и скачан; <c>false</c> если файл не существует на хосте</returns>
-        public static async Task<bool> Download(
-            Client client,
-            int hostId,
-            string fileName,
-            Stream destination,
-            Action<DownloadProgress> progress = null,
-            int chunkSize = 4 * 1024 * 1024,
-            CancellationToken cancellationToken = default)
+    /// <summary>At most four positional reads in flight. Writes to the destination stay ordered.</summary>
+    public static async Task<bool> Download(Client client, long hostId, string fileName, Stream destination,
+        Action<DownloadProgress>? progress = null, int chunkSize = StreamContracts.MaxBlock,
+        CancellationToken cancellationToken = default, int window = 2)
+    {
+        ArgumentNullException.ThrowIfNull(fileName);
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chunkSize);
+        if (window is < 1 or > 4) throw new ArgumentOutOfRangeException(nameof(window));
+        if (!destination.CanWrite) throw new ArgumentException("Expected writable destination", nameof(destination));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        // Keep the address reply alive even if the caller stops waiting. A remote
+        // open might already have succeeded and needs a matching close.
+        var request = IFileSourceRpc.Remote(client, new(hostId)).OpenFile(fileName);
+        long address;
+        try { address = await request.WaitAsync(cancellationToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            if (client == null) throw new ArgumentNullException(nameof(client));
-            if (fileName == null) throw new ArgumentNullException(nameof(fileName));
-            if (destination == null) throw new ArgumentNullException(nameof(destination));
-            if (chunkSize <= 0) throw new ArgumentOutOfRangeException(nameof(chunkSize));
-
-            var fileHostIndicator = new Indicator.FuncOut<(bool, int), string>("FileHost_GetFileIndicator_" + hostId);
-            var result = await fileHostIndicator.RCall(fileName, client, token: cancellationToken).ConfigureAwait(false);
-
-            if (!result.Item1)
-                return false;
-
-            using (var remote = await NetStreamRemote.Open(client, result.Item2, cancellationToken).ConfigureAwait(false))
+            _ = ReleaseLateOpen(client, request);
+            throw;
+        }
+        if (address < 0) return false;
+        NetStreamRemote opened;
+        try { opened = await NetStreamRemote.Open(client, address, cancellationToken).ConfigureAwait(false); }
+        catch
+        {
+            if (address > 0 && client.IsConnect)
+                try { await IRemoteStreamRpc.Remote(client, new(address)).Close().ConfigureAwait(false); }
+                catch { /* Preserve the original open error. */ }
+            throw;
+        }
+        await using var remote = opened;
+        if (!remote.CanSeek || !remote.CanRead) throw new NotSupportedException("Files must be seekable and readable");
+        chunkSize = Math.Min(chunkSize, StreamContracts.ReadLimit(client.Settings.ReceiveLimit));
+        long next = 0, written = 0, total = remote.Length;
+        var pending = new Queue<(int Count, Task<RawBuffer> Transfer)>();
+        try
+        {
+            while (written < total)
             {
-                long totalLength = remote.Length;
-                long position = remote.Position;
-
-                // Перемотка в начало, если поток не на позиции 0
-                if (position != 0)
-                {
-                    await remote.SetPositionAsync(0, cancellationToken).ConfigureAwait(false);
-                    position = 0;
-                }
-
-                // Размер одного чанка для ReadAsync.
-                // Каждый ReadAsync = один RPC-вызов → один большой ненадёжный блок фрагментов.
-                // 4 МБ = ~3000 фрагментов: на интернете даже единичная потеря даёт шторм ретрансмиссий.
-                // 512 КБ = ~372 фрагмента: fast-retransmit справляется до истечения таймаутов.
-                // Overhead на RTT минимален: cwnd уже раскрыт после первых чанков.
-                byte[] buffer = new byte[chunkSize];
-                var info = new DownloadProgress { TotalLength = totalLength };
-
-                while (position < totalLength)
+                while (next < total && pending.Count < window)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-
-                    int toRead = (int)Math.Min(chunkSize, totalLength - position);
-                    int bytesRead = await remote.ReadAsync(buffer, 0, toRead, cancellationToken).ConfigureAwait(false);
-
-                    if (bytesRead <= 0)
-                        break; // Конец потока
-
-                    await destination.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
-                    position = remote.Position;
-
-                    info.DownloadedLength = position;
-                    info.Percent = totalLength > 0 ? (double)position / totalLength * 100.0 : 100.0;
-
-                    progress?.Invoke(info);
+                    // Return progress early without leaving the link idle. The next positional
+                    // read may already fill the negotiated window while this prefix is in flight.
+                    int block = next == 0 && window > 1 && total > chunkSize ? Math.Min(chunkSize, 128 << 10) : chunkSize;
+                    int count = (int)Math.Min(block, total - next);
+                    pending.Enqueue((count, remote.ReadAt(next, count, stop.Token)));
+                    next += count;
                 }
-
-                await remote.CloseAsync(cancellationToken).ConfigureAwait(false);
+                var head = pending.Dequeue();
+                using var data = await head.Transfer.ConfigureAwait(false);
+                if (data.Length != head.Count) throw new EndOfStreamException("Remote file changed during download");
+                await destination.WriteAsync(data.Memory, cancellationToken).ConfigureAwait(false);
+                written += data.Length;
+                progress?.Invoke(new(total, written));
             }
-
             return true;
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+            while (pending.TryDequeue(out var pendingRead))
+            {
+                try { (await pendingRead.Transfer.ConfigureAwait(false)).Dispose(); }
+                catch { /* An earlier failure or cancellation is already being propagated. */ }
+            }
         }
     }
 }

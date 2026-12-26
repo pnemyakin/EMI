@@ -5,7 +5,7 @@ namespace EMI.MyException
     /// <summary>
     /// Возникает когда EMI-handshake отклонён: несовпадение версии протокола библиотеки,
     /// версии игры, отсутствие требуемой возможности у пира или повреждённый handshake-пакет.
-    /// Бросается из <see cref="Client.Connect"/> и <see cref="Server.Accept"/>.
+    /// Клиент получает ошибку через <see cref="Client.Connect"/>, сервер через <see cref="Server.AdmissionFailed"/>.
     /// </summary>
     public class EMIHandshakeException : System.Exception
     {

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -11,46 +13,92 @@ using EMI.Network;
 namespace EMI.NetUDP
 {
     /// <summary>
-    /// UDP сервер — принимает подключения и маршрутизирует входящие дейтаграммы по клиентам
+    /// UDP v2 сервер — принимает подключения и маршрутизирует входящие дейтаграммы по клиентам.
+    /// Единый серверный сокет для всех клиентов (multiplexing by remote endpoint).
     /// </summary>
-    public class NetUDPServer : INetworkServer
+    public class NetUDPServer : INetworkServer, IBufferedListener
     {
-        private UdpClient Socket;
-        private CancellationTokenSource CTS;
+        private Func<BufferBudget> _createBudget;
+        private int _handshakeLimit;
+        void IBufferedListener.ConfigureIncoming(Func<BufferBudget> createBudget, int handshakeLimit) =>
+            (_createBudget, _handshakeLimit) = (createBudget, handshakeLimit);
+        private UdpClient _socket;
+        private readonly byte[] _cookieKey = new byte[32];
+        public TimeSpan ConnectionTimeout { get; set; } = TimeSpan.FromMilliseconds(V2Constants.ConnectionTimeoutMs);
+        public int MaxClients { get; set; } = 1024;
+        /// <summary>
+        /// Максимум UDP-сессий с одного IP-адреса (разные порты одной машины). Без этого одна машина
+        /// может занять все <see cref="MaxClients"/>. Учтите NAT. 0 = без ограничения.
+        /// </summary>
+        public int MaxClientsPerAddress { get; set; } = 32;
+        private readonly Dictionary<IPAddress, int> _sessionsByAddress = new Dictionary<IPAddress, int>();
+        private CancellationTokenSource _cts;
+
+        /// <summary>
+        /// MTU для всех клиентов этого сервера.
+        /// Устанавливать до StartServer(). Задаёт ручной предел в обоих направлениях.
+        /// </summary>
+        public DatagramOptions Datagrams { get; set; } = new();
+        public int MTU
+        {
+            get => Datagrams.SendLimit;
+            set => Datagrams = new(DatagramMode.Manual, value, value);
+        }
 
         /// <summary>
         /// Подключённые клиенты по адресу
         /// </summary>
-        internal readonly Dictionary<EndPointKey, NetUDPClient> Clients = new Dictionary<EndPointKey, NetUDPClient>();
-        private readonly object ClientsLock = new object();
-
-        /// <summary>
-        /// Ожидающие подтверждения подключения (token → endpoint)
-        /// </summary>
-        private readonly Dictionary<ulong, IPEndPoint> PendingConnections = new Dictionary<ulong, IPEndPoint>();
+        // Keys are stable, serialized peer addresses. Never store the socket's receive buffer.
+        internal readonly Dictionary<SocketAddress, NetUDPClient> Clients = new();
+        private readonly object _clientsLock = new object();
 
         /// <summary>
         /// Очередь новых подключений
         /// </summary>
-        private readonly Channel<NetUDPClient> AcceptedClients = Channel.CreateUnbounded<NetUDPClient>();
-
-        /// <summary>
-        /// Буфер для отправки пакетов подключения
-        /// </summary>
-        private readonly byte[] SendBuffer = new byte[UDPConnectionPacket.SizeOf];
+        private Channel<NetUDPClient> _acceptedClients;
 
         public void StartServer(string address)
         {
             lock (this)
             {
-                if (Socket != null)
+                if (_socket != null)
                     throw new AlreadyException();
 
-                var ep = Utilities.ParseIPAddress(address);
-                Socket = new UdpClient(ep);
-                CTS = new CancellationTokenSource();
+                Datagrams.Validate();
+                var endpoint = SocketEndpoint.ParseListen(address, out bool dualMode);
+                var socket = new UdpClient(endpoint.AddressFamily);
+                try
+                {
+                    SocketEndpoint.PrepareListen(socket.Client, dualMode);
+                    socket.Client.Bind(endpoint);
+                    if (endpoint.AddressFamily == AddressFamily.InterNetwork) socket.Client.DontFragment = true;
+                    socket.Client.ReceiveBufferSize = V2Constants.SocketBufferSize;
+                    socket.Client.SendBufferSize = V2Constants.SocketBufferSize;
 
-                _ = Task.Factory.StartNew(ReceiveLoop, TaskCreationOptions.LongRunning);
+                    // Windows: отключаем SIO_UDP_CONNRESET — иначе ICMP "Port Unreachable"
+                    // от мёртвого клиента вызывает SocketException в ReceiveAsync(),
+                    // что убивает весь серверный receive loop.
+                    if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
+                        System.Runtime.InteropServices.OSPlatform.Windows))
+                    {
+                        const uint IOC_IN = 0x80000000;
+                        const uint IOC_VENDOR = 0x18000000;
+                        const uint SIO_UDP_CONNRESET = IOC_IN | IOC_VENDOR | 12;
+                        socket.Client.IOControl(unchecked((int)SIO_UDP_CONNRESET), new byte[] { 0 }, null);
+                    }
+
+                    RandomNumberGenerator.Fill(_cookieKey);
+                    _acceptedClients = Channel.CreateBounded<NetUDPClient>(128);
+                    _cts = new CancellationTokenSource();
+                }
+                catch
+                {
+                    socket.Dispose();
+                    throw;
+                }
+
+                _socket = socket;
+                _ = ReceiveLoop(_socket, _cts.Token);
             }
         }
 
@@ -58,13 +106,15 @@ namespace EMI.NetUDP
         {
             lock (this)
             {
-                CTS?.Cancel();
+                _cts?.Cancel();
 
+                _acceptedClients?.Writer.TryComplete();
                 List<NetUDPClient> clients;
-                lock (ClientsLock)
+                lock (_clientsLock)
                 {
                     clients = new List<NetUDPClient>(Clients.Values);
                     Clients.Clear();
+                    _sessionsByAddress.Clear();
                 }
                 foreach (var client in clients)
                 {
@@ -72,9 +122,9 @@ namespace EMI.NetUDP
                     catch { }
                 }
 
-                try { Socket?.Close(); }
+                try { _socket?.Close(); }
                 catch { }
-                Socket = null;
+                _socket = null;
             }
         }
 
@@ -82,7 +132,7 @@ namespace EMI.NetUDP
         {
             try
             {
-                return await AcceptedClients.Reader.ReadAsync(token).ConfigureAwait(false);
+                return await _acceptedClients.Reader.ReadAsync(token).ConfigureAwait(false);
             }
             catch
             {
@@ -93,161 +143,161 @@ namespace EMI.NetUDP
         /// <summary>
         /// Отправить дейтаграмму через серверный сокет
         /// </summary>
-        internal void SendTo(byte[] data, int length, IPEndPoint endPoint)
+        internal void SendTo(byte[] data, int length, SocketAddress endPoint)
         {
-            try
-            {
-                Socket?.Send(data, length, endPoint);
-            }
-            catch { }
-        }
-
-        /// <summary>
-        /// Асинхронная отправка дейтаграммы
-        /// </summary>
-        internal async Task SendToAsync(byte[] data, int length, IPEndPoint endPoint)
-        {
-            try
-            {
-                if (Socket != null)
-                    await Socket.SendAsync(data, length, endPoint).ConfigureAwait(false);
-            }
-            catch { }
+            var socket = _socket ?? throw new ObjectDisposedException(nameof(NetUDPServer));
+            socket.Client.SendTo(data.AsSpan(0, length), SocketFlags.None, endPoint);
         }
 
         /// <summary>
         /// Удалить клиента из списка
         /// </summary>
-        internal void RemoveClient(NetUDPClient client, IPEndPoint endPoint)
+        internal void RemoveClient(NetUDPClient client, SocketAddress peer, IPAddress ip)
         {
-            var key = new EndPointKey(endPoint);
-            lock (ClientsLock)
+            lock (_clientsLock)
             {
-                if (Clients.TryGetValue(key, out var existing) && existing == client)
+                if (Clients.TryGetValue(peer, out var existing) && existing == client)
                 {
-                    Clients.Remove(key);
-                }
-            }
-        }
-
-        private async Task ReceiveLoop()
-        {
-            while (!CTS.IsCancellationRequested)
-            {
-                UdpReceiveResult result;
-                try
-                {
-                    result = await Socket.ReceiveAsync().ConfigureAwait(false);
-                }
-                catch
-                {
-                    break;
-                }
-
-                if (result.Buffer == null || result.Buffer.Length < 1)
-                    continue;
-
-                var type = (UDPPacketType)result.Buffer[0];
-                var key = new EndPointKey(result.RemoteEndPoint);
-
-                if (type == UDPPacketType.ConnectionRequest)
-                {
-                    HandleConnectionRequest(result.RemoteEndPoint, result.Buffer, key);
-                }
-                else
-                {
-                    NetUDPClient client = null;
-                    lock (ClientsLock)
+                    Clients.Remove(peer);
+                    if (_sessionsByAddress.TryGetValue(ip, out int count))
                     {
-                        Clients.TryGetValue(key, out client);
+                        if (count <= 1) _sessionsByAddress.Remove(ip);
+                        else _sessionsByAddress[ip] = count - 1;
                     }
-
-                    if (client != null)
-                    {
-                        client.ProcessIncomingDatagram(result.Buffer, result.Buffer.Length);
-                    }
-                    // Игнорируем пакеты от неизвестных клиентов (защита от спуфинга)
                 }
             }
         }
 
-        private void HandleConnectionRequest(IPEndPoint remoteEP, byte[] data, EndPointKey key)
+        internal bool TryGetClient(SocketAddress address, out NetUDPClient client)
         {
-            if (data.Length < UDPConnectionPacket.SizeOf)
-                return;
-
-            var connPacket = UDPConnectionPacket.FromBytes(data);
-
-            // Проверяем, не подключён ли уже этот клиент
-            lock (ClientsLock)
-            {
-                if (Clients.ContainsKey(key))
-                    return; // уже подключён — игнорируем повторный запрос
-            }
-
-            // Создаём серверный клиент
-            var client = new NetUDPClient(this, remoteEP);
-
-            lock (ClientsLock)
-            {
-                Clients[key] = client;
-            }
-
-            // Отправляем ConnectionAccept
-            var accept = new UDPConnectionPacket(UDPPacketType.ConnectionAccept, connPacket.Token);
-            var buffer = new byte[UDPConnectionPacket.SizeOf];
-            accept.WriteToBuffer(buffer);
-            SendTo(buffer, buffer.Length, remoteEP);
-
-            // Добавляем в очередь принятых клиентов
-            AcceptedClients.Writer.TryWrite(client);
+            lock (_clientsLock) return Clients.TryGetValue(address, out client);
         }
-    }
 
-    /// <summary>
-    /// Struct-ключ для словаря клиентов по IPEndPoint (без аллокаций при поиске)
-    /// </summary>
-    internal readonly struct EndPointKey : IEquatable<EndPointKey>
-    {
-        private readonly long AddrLow;
-        private readonly long AddrHigh;
-        private readonly int Port;
-
-        public EndPointKey(IPEndPoint ep)
+        private async Task ReceiveLoop(UdpClient socket, CancellationToken token)
         {
-            Port = ep.Port;
-            byte[] bytes = ep.Address.GetAddressBytes();
-            AddrLow = 0;
-            AddrHigh = 0;
+            var raw = socket.Client;
+            var endpoint = (IPEndPoint)raw.LocalEndPoint;
+            var address = endpoint.Serialize();
+            SocketAddress previous = null;
+            var buffer = new byte[ushort.MaxValue + 1];
 
-            if (bytes.Length <= 8)
+            int length = 0;
+            while (!token.IsCancellationRequested)
             {
-                for (int i = 0; i < bytes.Length; i++)
-                    AddrLow |= ((long)bytes[i]) << (i * 8);
+                var next = Drain(length);
+                try { length = await next.ConfigureAwait(false); }
+                catch (ObjectDisposedException) { return; }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                catch (SocketException) { length = 0; }
+            }
+
+            // Keep the busy, synchronous receive loop out of the async state machine.
+            // The first tier switch can otherwise stall every peer on this socket.
+            [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+            ValueTask<int> Drain(int received)
+            {
+                while (true)
+                {
+                    if (received > 0) Route(received);
+                    if (token.IsCancellationRequested) return default;
+                    ValueTask<int> next;
+                    try { next = raw.ReceiveFromAsync(buffer.AsMemory(), SocketFlags.None, address, token); }
+                    catch (Exception ex) { return ValueTask.FromException<int>(ex); }
+                    if (!next.IsCompletedSuccessfully) return next;
+                    received = next.Result;
+                }
+            }
+
+            void Route(int length)
+            {
+                var type = (V2PacketType)buffer[0];
+                bool handshake = type is V2PacketType.ConnectionRequest or V2PacketType.ConnectionConfirm;
+                if (handshake || !TryGetClient(address, out var client))
+                {
+                    if (!address.Equals(previous))
+                    {
+                        endpoint = (IPEndPoint)endpoint.Create(address);
+                        previous = endpoint.Serialize();
+                    }
+                    if (handshake)
+                    {
+                        lock (this)
+                        {
+                            if (token.IsCancellationRequested) return;
+                            try { HandleConnectionRequest(endpoint, previous, buffer, length); }
+                            catch (SocketException) { /* Connection setup is retried by the peer. */ }
+                        }
+                        return;
+                    }
+                    // Native addresses can contain padding or flow information not present in an IPEndPoint.
+                    if (address.Equals(previous) || !TryGetClient(previous, out client)) return;
+                }
+
+                try { client.ProcessIncomingDatagram(buffer, length); }
+                catch (Exception ex) { client.ReceiveFailed(ex); }
+            }
+        }
+
+        private void HandleConnectionRequest(IPEndPoint remoteEP, SocketAddress peer, byte[] data, int length)
+        {
+            if (length != V2Headers.HelloSize) return;
+            V2Headers.ReadConnectionRequest(data, 0, out ushort version, out ulong nonce);
+            if (version != V2Constants.ProtocolVersion) return;
+            var remote = DatagramOptions.Read(data, length);
+            if (remote.SendLimit is < V2Constants.MinMTU or > V2Constants.MaxMTU ||
+                remote.ReceiveLimit is < V2Constants.MinMTU or > V2Constants.MaxMTU) return;
+            long epoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30;
+            ulong cookie = Cookie(remoteEP, nonce, epoch);
+            var reply = new byte[V2Headers.ReplySize];
+            V2Headers.WriteConnectionAccept(reply, 0, nonce);
+            Datagrams.Write(reply);
+            if (data[0] == (byte)V2PacketType.ConnectionRequest)
+            {
+                reply[0] = (byte)V2PacketType.ConnectionChallenge;
+                V2Headers.WriteUInt64(reply, V2Headers.ConnectionAcceptSize, cookie);
             }
             else
             {
-                for (int i = 0; i < 8 && i < bytes.Length; i++)
-                    AddrLow |= ((long)bytes[i]) << (i * 8);
-                for (int i = 8; i < bytes.Length; i++)
-                    AddrHigh |= ((long)bytes[i]) << ((i - 8) * 8);
+                ulong proof = V2Headers.ReadUInt64(data, V2Headers.ConnectionRequestSize);
+                if (proof != cookie && proof != Cookie(remoteEP, nonce, epoch - 1)) return;
+                lock (_clientsLock)
+                {
+                    if (!Clients.TryGetValue(peer, out var client))
+                    {
+                        if (Clients.Count >= MaxClients) return;
+                        _sessionsByAddress.TryGetValue(remoteEP.Address, out int perAddress);
+                        if (MaxClientsPerAddress > 0 && perAddress >= MaxClientsPerAddress) return;
+                        client = new NetUDPClient(this, remoteEP, peer, remote, nonce, V2Headers.RandomToken());
+                        if (_createBudget != null)
+                        {
+                            client.MaxPacketSize = _handshakeLimit;
+                            ((ITransportFeatures)client).UseBufferBudget(_createBudget());
+                        }
+                        Clients.Add(peer, client);
+                        _sessionsByAddress[remoteEP.Address] = perAddress + 1;
+                        if (!_acceptedClients.Writer.TryWrite(client))
+                        {
+                            client.Disconnect("Server busy");
+                            return;
+                        }
+                    }
+                    if (client.ConnectionNonce != nonce) return;
+                    V2Headers.WriteUInt64(reply, V2Headers.ConnectionAcceptSize, client.SessionToken);
+                }
             }
+            SendTo(reply, reply.Length, peer);
         }
 
-        public bool Equals(EndPointKey other) =>
-            AddrLow == other.AddrLow && AddrHigh == other.AddrHigh && Port == other.Port;
-
-        public override bool Equals(object obj) => obj is EndPointKey k && Equals(k);
-
-        public override int GetHashCode()
+        private ulong Cookie(IPEndPoint endpoint, ulong nonce, long epoch)
         {
-            unchecked
-            {
-                int hash = AddrLow.GetHashCode();
-                hash = hash * 397 ^ AddrHigh.GetHashCode();
-                hash = hash * 397 ^ Port;
-                return hash;
-            }
+            var address = endpoint.Address.GetAddressBytes();
+            var message = new byte[address.Length + 18];
+            address.CopyTo(message, 0);
+            V2Headers.WriteUInt16(message, address.Length, (ushort)endpoint.Port);
+            V2Headers.WriteUInt64(message, address.Length + 2, nonce);
+            V2Headers.WriteUInt64(message, address.Length + 10, (ulong)epoch);
+            using var hmac = new HMACSHA256(_cookieKey);
+            return V2Headers.ReadUInt64(hmac.ComputeHash(message), 0);
         }
     }
 }

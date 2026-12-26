@@ -81,6 +81,12 @@ namespace EMI.Network
         /// <param name="token">токен отмены операции</param>
         Task<INGCArray> AcceptPacket(int max_size, CancellationToken token);
         /// <summary>
+        /// Получение одного пакета в цикле чтения. Результат ожидается ровно один раз.
+        /// Транспорты с прежним API продолжают работать через AcceptPacket.
+        /// </summary>
+        ValueTask<INGCArray> ReceivePacketAsync(int max_size, CancellationToken token) =>
+            new(AcceptPacket(max_size, token));
+        /// <summary>
         /// Возвращает адресс с которым связан данных клиент
         /// </summary>
         /// <returns></returns>

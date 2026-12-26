@@ -16,7 +16,6 @@ namespace EMI
     public sealed class SynchronizationContextDispatcher : IRpcDispatcher
     {
         private readonly SynchronizationContext _context;
-        private readonly SendOrPostCallback _trampoline = static state => ((Action)state)();
 
         /// <summary>
         /// Захватывает <see cref="SynchronizationContext.Current"/> вызывающего потока.
@@ -39,6 +38,9 @@ namespace EMI
         }
 
         /// <inheritdoc/>
-        public void Post(Action call) => _context.Post(_trampoline, call);
+        public void Post(Action call) => _context.Post(static state => ((Action)state)(), call);
+
+        void IRpcDispatcher.PostInvocation(RpcInvocation invocation) =>
+            _context.Post(static state => ((PostedInvocation)state).Start(), invocation.Posted);
     }
 }

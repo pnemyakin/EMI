@@ -191,7 +191,7 @@ namespace EMI.Test
         public void ServerRateLimit_NullByDefault()
         {
             // Проверяем что RateLimitConfig может быть null и это ожидаемое поведение
-            RateLimitConfig config = null;
+            var config = new NetworkOptions().RateLimit;
             Assert.IsNull(config);
             // Клиент с _rateLimiter == null не ограничивает (проверяется отсутствием создания RpcRateLimiter)
         }
@@ -249,14 +249,9 @@ namespace EMI.Test
         [TestMethod("Пинг-пакеты не подлежат rate limiting (проверка IsRpcPacket-логики)")]
         public void PingPackets_NotRateLimited()
         {
-            // Тестируем что PacketType.Ping_Send и Ping_Receive не являются RPC
-            Assert.AreNotEqual(PacketType.RPC_Simple, PacketType.Ping_Send);
-            Assert.AreNotEqual(PacketType.RPC_Return, PacketType.Ping_Send);
-            Assert.AreNotEqual(PacketType.RPC_Forwarding, PacketType.Ping_Send);
-
-            Assert.AreNotEqual(PacketType.RPC_Simple, PacketType.Ping_Receive);
-            Assert.AreNotEqual(PacketType.RPC_Return, PacketType.Ping_Receive);
-            Assert.AreNotEqual(PacketType.RPC_Forwarding, PacketType.Ping_Receive);
+            Assert.AreNotEqual(FrameKind.Call, FrameKind.Ping);
+            Assert.AreNotEqual(FrameKind.Call, FrameKind.Pong);
+            Assert.AreNotEqual(FrameKind.Call, FrameKind.Reply);
         }
     }
 }

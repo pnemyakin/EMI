@@ -1,0 +1,14 @@
+PASS unmanaged Steam callback 712 bytes
+Echo OK 127.0.0.1#42429
+Echo OK steam:100
+Echo OK 127.0.0.1#42429
+PASS simulated P2P + TCP, accepted=1, refused=1, max=524288, fast=1, polls=93
+objects,visibleEach,changed,rounds,reads,bodyBytes,setupAllocated,updateAllocated,updateMs
+1000,64,8,300,2400,130800,253568,1138136,28.40
+100000,64,8,300,2400,130800,20533648,1137600,27.83
+1000,64,8,300,2400,130800,253784,1137600,28.27
+100000,64,8,300,2400,130800,20527224,1138136,29.73
+verified=2148532261 transport=tcp channels=download mode=manual window=3 limit=65536 seconds=4.7582 Mbit/s=3612.36 cpuMs=9953.12 allocated=84854176 peakHeld=442368 shots=302 moves=6040 sends= wire= batched= repeats=
+ms p50/p95/p99 shotStart=0.143/0.254/1.560 shotReply=0.207/0.566/1.686 moveStart=0.121/0.233/1.563
+verified=2148532261 transport=udp channels=download mode=timer window=3 limit=65536 seconds=17.2306 Mbit/s=997.54 cpuMs=35625.00 allocated=352039720 peakHeld=480480 shots=1112 moves=22240 sends= wire= batched= repeats=
+ms p50/p95/p99 shotStart=0.445/0.796/1.599 shotReply=0.532/0.887/1.956 moveStart=0.442/0.785/1.605

@@ -125,7 +125,7 @@ namespace EMI.Test
         [TestMethod("Ссылочные типы работают корректно")]
         public async Task ReferenceTypes_Work()
         {
-            var stack = new FixedStack<string>(5, TimeSpan.FromSeconds(1));
+            var stack = new FixedStack<string?>(5, TimeSpan.FromSeconds(1));
             await stack.Push("hello", default);
             await stack.Push(null, default);
 

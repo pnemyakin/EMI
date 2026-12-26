@@ -1,0 +1,18 @@
+<Project>
+  <PropertyGroup>
+    <Version>8.0.0</Version>
+    <DefineConstants Condition="'$(EmiProfile)' == 'true'">$(DefineConstants);EMI_PROFILE</DefineConstants>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'EMI' or '$(MSBuildProjectName)' == 'EMI.NetTCP' or '$(MSBuildProjectName)' == 'EMI.NetUDP' or '$(MSBuildProjectName)' == 'EMI.NetStream' or '$(MSBuildProjectName)' == 'EMI.Batching' or '$(MSBuildProjectName)' == 'EMI.Replication' or '$(MSBuildProjectName)' == 'EMI.Steam' or '$(MSBuildProjectName)' == 'EMI.Steamworks'">
+    <IsPackable>true</IsPackable>
+    <Authors>MG Team</Authors>
+    <Description>$(MSBuildProjectName) for .NET 10. Generated interface RPC, typed messages and pluggable transports.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/pnemyakin/EMI</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IsPackable)' == 'true'">
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

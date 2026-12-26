@@ -1,0 +1,12 @@
+100 100 30 0 0 32 0 play
+MiB=32 seconds=3.162 Mbit/s=84.89 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=234.79 maxGapMs=774.46 processCpuMs=2875.0 rto=0 feedback=0 duplicates=0 acks=1843 rttMeanMs=45.89 rttMaxMs=48.00 shots=50 startMs=32.00/47.46/67.95 replyMs=47.23/63.59/97.42
+MiB=32 seconds=3.081 Mbit/s=87.13 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=232.66 maxGapMs=684.68 processCpuMs=3328.1 rto=0 feedback=0 duplicates=0 acks=1842 rttMeanMs=46.11 rttMaxMs=56.00 shots=47 startMs=32.42/62.85/80.82 replyMs=47.64/78.49/95.98
+1000 100 30 0 0 32 0 play
+MiB=32 seconds=0.903 Mbit/s=297.16 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=233.71 maxGapMs=210.57 processCpuMs=1859.4 rto=0 feedback=0 duplicates=0 acks=1633 rttMeanMs=39.11 rttMaxMs=57.00 shots=17 startMs=20.44/33.88/33.88 replyMs=36.45/56.85/56.85
+MiB=32 seconds=0.894 Mbit/s=300.26 downDropped=0 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=0 firstMs=233.74 maxGapMs=210.05 processCpuMs=2015.6 rto=0 feedback=0 duplicates=0 acks=1631 rttMeanMs=37.44 rttMaxMs=43.00 shots=17 startMs=20.66/31.16/31.16 replyMs=35.48/54.25/54.25
+1000 100 30 0.1 0 32 0 play
+MiB=32 seconds=1.140 Mbit/s=235.41 downDropped=22 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=28 firstMs=216.05 maxGapMs=297.71 processCpuMs=1671.9 rto=17 feedback=11 duplicates=6 acks=1648 rttMeanMs=38.78 rttMaxMs=48.00 shots=21 startMs=18.99/32.45/38.40 replyMs=40.89/49.99/65.14
+MiB=32 seconds=1.015 Mbit/s=264.38 downDropped=22 upDropped=0 downQueueDrops=0 upQueueDrops=0 repeatFragments=28 firstMs=250.29 maxGapMs=247.85 processCpuMs=2046.9 rto=18 feedback=10 duplicates=6 acks=1639 rttMeanMs=44.00 rttMaxMs=55.00 shots=19 startMs=18.86/33.02/33.02 replyMs=36.21/65.28/65.28
+1000 100 30 0 0 16 8 play
+MiB=16 seconds=1.354 Mbit/s=99.13 downDropped=0 upDropped=0 downQueueDrops=913 upQueueDrops=0 repeatFragments=920 firstMs=277.24 maxGapMs=529.84 processCpuMs=1375.0 rto=855 feedback=65 duplicates=7 acks=884 rttMeanMs=33.20 rttMaxMs=45.00 shots=28 startMs=15.99/23.52/32.46 replyMs=31.39/53.13/61.64
+MiB=16 seconds=1.750 Mbit/s=76.71 downDropped=0 upDropped=0 downQueueDrops=1258 upQueueDrops=0 repeatFragments=1276 firstMs=369.12 maxGapMs=483.12 processCpuMs=1796.9 rto=1152 feedback=124 duplicates=18 acks=917 rttMeanMs=33.80 rttMaxMs=45.00 shots=35 startMs=16.12/46.61/48.84 replyMs=31.99/61.83/64.55

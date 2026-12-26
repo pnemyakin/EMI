@@ -121,7 +121,7 @@ namespace EMI.Test
         public void Pump_HandlerExceptionIsolated()
         {
             var pump = new PumpDispatcher();
-            Exception caught = null;
+            Exception? caught = null;
             pump.OnHandlerError += e => caught = e;
 
             int after = 0;
@@ -254,7 +254,7 @@ namespace EMI.Test
         private sealed class RecordingContext : SynchronizationContext
         {
             public int PostCount;
-            public override void Post(SendOrPostCallback d, object state)
+            public override void Post(SendOrPostCallback d, object? state)
             {
                 PostCount++;
                 d(state); // исполняем сразу — для детерминизма теста

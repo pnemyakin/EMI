@@ -1,0 +1,3 @@
+PASS Off users=12 seconds=8 cpuMs=0.000 allocated=264 frames=0 writes=0 wire=0
+PASS Basic users=12 seconds=8 cpuMs=500.000 allocated=1719832 frames=1214 writes=2428 wire=75268
+PASS TimeSync users=12 seconds=8 cpuMs=265.625 allocated=1909344 frames=1336 writes=2672 wire=83152

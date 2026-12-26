@@ -15,6 +15,7 @@ namespace EMI.Network
         /// <inheritdoc/>
         public byte Version => 2;
 
+        internal BufferBudget Budget { get; set; }
         private const int SaltSize = 16;
         private const int HeaderSize = SaltSize + sizeof(long);
         private const int TagSize = 16;
@@ -54,7 +55,7 @@ namespace EMI.Network
         {
             using var mac = new HMACSHA256(key);
             var derived = mac.ComputeHash(salt);
-            try { return new AesGcm(derived); }
+            try { return new AesGcm(derived, TagSize); }
             finally { CryptographicOperations.ZeroMemory(derived); }
         }
 
@@ -66,7 +67,7 @@ namespace EMI.Network
             {
                 if (_disposed) throw new ObjectDisposedException(nameof(AesGcmMiddleware));
                 long sequence = checked(++_sent);
-                var output = new NGCArray(checked(HeaderSize + TagSize + data.Length));
+                var output = new PacketBuffer(checked(HeaderSize + TagSize + data.Length), Budget);
                 try
                 {
                     var bytes = output.Bytes.AsSpan(0, output.Length);
@@ -104,7 +105,7 @@ namespace EMI.Network
 
                 var peerSalt = _peerSalt ?? salt.ToArray();
                 var cipher = _receiver ?? CreateCipher(_receiveKey, peerSalt);
-                var output = new NGCArray(bytes.Length - HeaderSize - TagSize);
+                var output = new PacketBuffer(bytes.Length - HeaderSize - TagSize, Budget);
                 try
                 {
                     cipher.Decrypt(bytes.Slice(HeaderSize - 12, 12), bytes.Slice(HeaderSize + TagSize),

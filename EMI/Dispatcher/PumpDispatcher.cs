@@ -9,7 +9,7 @@ namespace EMI
     /// </summary>
     public enum PumpOverflowPolicy
     {
-        /// <summary>Отбросить новый вызов (пакет теряется, соединение живёт). По умолчанию.</summary>
+        /// <summary>Отклонить новый вызов. Для запросов EMI вернёт RpcBusy.</summary>
         DropNewest,
         /// <summary>Отбросить самый старый вызов в очереди, поставить новый.</summary>
         DropOldest,
@@ -27,14 +27,29 @@ namespace EMI
     /// Пример (Unity):
     /// <code>
     /// var pump = new PumpDispatcher();
-    /// client.Dispatcher = pump;
+    /// var options = new NetworkOptions { Dispatcher = pump };
     /// // ...
     /// void Update() => pump.Pump();   // RPC-обработчики выполнятся здесь, в main-потоке
     /// </code>
     /// </remarks>
     public sealed class PumpDispatcher : IRpcDispatcher
     {
-        private readonly Queue<(Action Run, Action Drop)> _queue = new Queue<(Action, Action)>();
+        private readonly record struct Entry(object Work, Action OnDrop, long DispatchId = 0)
+        {
+            internal void Run()
+            {
+                if (Work is Client client) _ = client.Run(DispatchId);
+                else ((Action)Work)();
+            }
+
+            internal void Drop()
+            {
+                if (Work is Client client) client.DropInvocation(DispatchId);
+                else OnDrop?.Invoke();
+            }
+        }
+
+        private readonly Queue<Entry> _queue = new();
 
         /// <summary>Максимальная глубина очереди; при превышении срабатывает <see cref="OverflowPolicy"/>. 0 = без лимита.</summary>
         public int MaxQueueDepth { get; }
@@ -63,33 +78,32 @@ namespace EMI
         }
 
         /// <inheritdoc/>
-        public void Post(Action call) => Post(call, null);
+        public void Post(Action call) => Enqueue(new(call, null));
 
-        internal void Post(Action call, Action onDrop)
+        internal void Post(Action call, Action onDrop) => Enqueue(new(call, onDrop));
+
+        void IRpcDispatcher.PostInvocation(RpcInvocation invocation) => Enqueue(new(invocation.Client, null, invocation.DispatchId));
+
+        private void Enqueue(Entry item)
         {
-            Action dropped = null;
+            Entry dropped = default;
             lock (_queue)
             {
                 if (MaxQueueDepth == 0 || _queue.Count < MaxQueueDepth || OverflowPolicy == PumpOverflowPolicy.Ignore)
-                    _queue.Enqueue((call, onDrop));
+                    _queue.Enqueue(item);
                 else if (OverflowPolicy == PumpOverflowPolicy.DropOldest)
                 {
-                    dropped = _queue.Dequeue().Drop;
-                    _queue.Enqueue((call, onDrop));
+                    dropped = _queue.Dequeue();
+                    _queue.Enqueue(item);
                 }
-                else dropped = onDrop;
+                else dropped = item;
             }
-            dropped?.Invoke();
+            dropped.Drop();
         }
 
-        private bool TryTake(out Action call)
+        private bool TryTake(out Entry item)
         {
-            lock (_queue)
-            {
-                if (_queue.Count == 0) { call = null; return false; }
-                call = _queue.Dequeue().Run;
-                return true;
-            }
+            lock (_queue) return _queue.TryDequeue(out item);
         }
 
         /// <summary>
@@ -105,7 +119,7 @@ namespace EMI
             while (done < snapshot && TryTake(out var call))
             {
                 done++;
-                try { call(); }
+                try { call.Run(); }
                 catch (Exception e) { OnHandlerError?.Invoke(e); }
             }
             return done;
@@ -122,7 +136,7 @@ namespace EMI
             while (done < max && TryTake(out var call))
             {
                 done++;
-                try { call(); }
+                try { call.Run(); }
                 catch (Exception e) { OnHandlerError?.Invoke(e); }
             }
             return done;
@@ -152,15 +166,15 @@ namespace EMI
         {
             if (max <= 0) return 0;
             long budgetTicks = budget.Ticks > 0 ? budget.Ticks : 0;
-            var sw = Stopwatch.StartNew();
+            long start = Stopwatch.GetTimestamp();
             int done = 0;
             while (done < max && TryTake(out var call))
             {
                 done++;
-                try { call(); }
+                try { call.Run(); }
                 catch (Exception e) { OnHandlerError?.Invoke(e); }
                 // Проверяем бюджет ПОСЛЕ исполнения — минимум один вызов гарантирован.
-                if (sw.Elapsed.Ticks >= budgetTicks) break;
+                if (Stopwatch.GetElapsedTime(start).Ticks >= budgetTicks) break;
             }
             return done;
         }
@@ -168,13 +182,13 @@ namespace EMI
         /// <summary>Отбросить все ожидающие вызовы без исполнения (например, при смене сцены).</summary>
         public void Clear()
         {
-            (Action Run, Action Drop)[] discarded;
+            Entry[] discarded;
             lock (_queue)
             {
                 discarded = _queue.ToArray();
                 _queue.Clear();
             }
-            foreach (var item in discarded) item.Drop?.Invoke();
+            foreach (var item in discarded) item.Drop();
         }
     }
 }

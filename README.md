@@ -1,102 +1,80 @@
-# EMI
+# EMI 8.0
 
-[Техническое задание на EMI 8.0](docs/emi-8.md) · [Исходники стабильной версии 7.1.0](https://github.com/pnemyakin/EMI/tree/v7.1.0)
+EMI связывает приложения на .NET 10 через TCP, UDP или внешний канал. Вы описываете RPC обычным интерфейсом C#. Генератор Roslyn создаёт прокси, обработчики и код сериализации SmartPackager 4. Один и тот же контракт работает под JIT и NativeAOT.
 
-Сетевая библиотека на C# для построения клиент-серверных приложений реального времени. Предоставляет высокоуровневую систему удалённого вызова процедур (RPC) поверх сменяемых транспортных протоколов, с бинарной сериализацией, шифрованием, сжатием и встроенной диагностикой.
+[Подключение и переход с 7.1](docs/getting-started.md) · [API](docs/api-reference.md) · [Протокол](docs/architecture.md) · [Безопасность](docs/security.md) · [Репликация](docs/replication.md) · [Измерения](docs/measurements.md) · [Нагрузка при 60 Гц](docs/ticks.md)
 
-Библиотека создавалась для задач, где нужно вызывать методы на удалённой машине так, как если бы они были локальными, без ручной работы с сокетами и форматами пакетов.
+## Первый вызов
 
-## Возможности
+Для сборки из исходников поместите каталоги `EMI` и `SmartPackager` рядом и используйте ветку `develop` обоих проектов. Установите .NET 10 SDK. Готовые программы [клиента](tools/Probe.Client) и [сервера](tools/Probe.Server) используют одну [библиотеку контрактов](tools/Probe.Contracts).
 
-**RPC** : регистрация и вызов удалённых методов с поддержкой до 100 параметров и возвращаемых значений. Гарантированная и негарантированная доставка, серверное перенаправление вызовов между клиентами. Опциональная строгая очерёдность guaranteed-вызовов по каналам (для транспортов без гарантии порядка).
+```powershell
+dotnet build EMI.sln -c Release
+dotnet test EMI.sln -c Release --no-build
+./tools/Test-Peers.ps1 -JitOnly -Calls 3000
+```
 
-**Handshake** : при установке соединения обе стороны согласуют версию протокола библиотеки (точное равенство), версию игры/приложения (настраиваемая политика) и набор возможностей. Несовместимость → отказ с явной причиной вместо тихого сбоя в рантайме. См. [docs/architecture.md](docs/architecture.md).
-
-**Транспорт** — подключается через интерфейсы `INetworkService`, `INetworkClient` и `INetworkServer`. Для TCP используйте `NetTCPV3Service.Service`, для UDP — `NetUDPv2Service.Service` из модуля `EMI.NetUDPv2`. UDP-транспорт поддерживает надёжную доставку с подтверждениями и повторной отправкой отдельных фрагментов.
-
-**Middleware** : конвейер обработки пакетов. Встроены LZ4-сжатие и AES-256-GCM шифрование. Ключ согласуется через сменяемую стратегию обмена (лестница уровней: off / PSK / RSA / RSA+пиннинг) и **не передаётся открытым текстом**. См. [docs/security.md](docs/security.md).
-
-**SyncInterface** : кодогенерация через IL-emit. Обычный C#-интерфейс превращается в двусторонний RPC-контракт. Поддержка `async Task<T>`, атрибуты `[OnlyServer]`, `[OnlyClient]`, `[RCTypeOption]`.
-
-**NetStream** : прозрачный доступ к `System.IO.Stream` по сети. Чтение, запись, позиционирование удалённых файлов. Высокоуровневый `FileDownloader` с отчётом о прогрессе.
-
-**NGC** — `NGCArray` арендует массив байт из `ArrayPool<byte>.Shared` и возвращает его в пул при вызове `Dispose()`.
-
-**Headless** : RPC-движок без встроенного транспорта — bring-your-own-transport. Для любого внешнего канала (Steam P2P, релей, WebSocket, движковый netcode, in-memory для тестов), где доставку байтов обеспечивает пользователь. Шифрование — PSK или полагаемся на шифрование внешнего транспорта.
-
-**Debugger** : WPF-приложение для подключения к работающему серверу. Просмотр состояния клиентов, зарегистрированных RPC-методов, пула NGC, логов в реальном времени.
-
-## Быстрый старт
-
-Сервер:
+Для отдельного приложения `Arena.Game` подключите [локальные пакеты](docs/getting-started.md#packages) `EMI` и `EMI.NetTCP` версии `8.0.0`. Этот `Program.cs` запускает обе стороны в одном процессе и печатает `42`.
 
 ```csharp
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using EMI;
-using EMI.Indicators;
-using EMI.Network.NetTCPV3;
+using EMI.Generated;
+using EMI.NetTCP;
 
-var server = new Server(NetTCPV3Service.Service);
-server.UseEncryption = true;
-server.UseCompression = true;
+var network = new NetworkConfigurationBuilder()
+    .AddModule(Arena_GameContracts.Instance)
+    .Build();
 
-var indicator = new Indicator.Func<string>("ChatMessage");
-server.RPC.RegisterMethod((string msg) => Console.WriteLine(msg), indicator);
+using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+await using var server = new Server(NetTCPService.Service, network);
+using var handle = IArenaRpc.Share(server, new Arena());
+server.Start("127.0.0.1#45270");
 
-server.Start("127.0.0.1#9000");
+await using var client = new Client(NetTCPService.Service, network);
+if (!await client.Connect("127.0.0.1#45270", limit.Token))
+    throw new InvalidOperationException("Connection failed");
+var peer = await server.Accept(limit.Token);
+var game = IArenaRpc.Remote(client);
+Console.WriteLine(await game.Add(40, 2, limit.Token));
+await client.CloseAsync();
+await peer.Completion.WaitAsync(limit.Token);
 
-while (server.IsRun)
+[RpcContract("arena")]
+public interface IArena
 {
-    Client client = await server.Accept();
+    [OnlyServer] Task<int> Add(int x, int y);
+}
+
+public sealed class Arena : IArena
+{
+    public Task<int> Add(int x, int y) => Task.FromResult(checked(x + y));
 }
 ```
 
-Клиент:
+Здесь `Arena_GameContracts.Instance` определяется именем сборки. Обе стороны добавляют одинаковый набор модулей до `Build()`. Обработчики подключаются отдельно. `Share` устанавливает реализацию для всех соединений сервера, `Bind` — для одного клиента и экземпляра. Вызывающая сторона пользуется `Remote`.
 
-```csharp
-using System.Threading;
-using EMI;
-using EMI.Indicators;
-using EMI.Network.NetTCPV3;
+## Что подключать
 
-var client = new Client(NetTCPV3Service.Service);
-client.UseEncryption = true;
-client.UseCompression = true;
+| Проект | Назначение |
+| --- | --- |
+| `EMI` | Сеанс, контракты, диспетчеры, пересылка, ограничения нагрузки, сетевые часы и передача отдельных пакетов. Пакет включает генератор. |
+| `EMI.NetTCP`, `EMI.NetUDP` | Сокетные транспорты. Один сервер может слушать несколько адресов и транспортов одновременно. |
+| `EMI.NetStream` | Чтение и запись блоками с 64-битными позициями, загрузка файла с ограниченным окном запросов. |
+| `EMI.Batching` | Ручная или периодическая отправка накопленных уведомлений. |
+| `EMI.Replication` | Динамические реплики, группы видимости, интеграция с ECS и [смена хоста](docs/host-migration.md). |
+| `EMI.Steam`, `EMI.Steamworks` | [Адаптер Steam P2P](docs/steam.md) и отдельная интеграция Steamworks.NET. |
 
-if (!await client.Connect("127.0.0.1#9000", CancellationToken.None))
-    return;
+**Переход с 7.1 требует одновременного обновления обеих сторон.** Изменились формат SmartPackager и протокол EMI. Ветка `EMI.NetUDP` продолжает прежнюю реализацию `EMI.NetUDPv2`. Для объектов существующей карты достаточно привязки и `[Latest]`. Модуль репликации нужен, когда сеть определяет создание и удаление экземпляров.
 
-var indicator = new Indicator.Func<string>("ChatMessage");
-await indicator.RCall("Привет!", client, RCType.Guaranteed);
-```
+## Проверки и ограничения
 
-## Структура проекта
+Для NativeAOT с приоритетом скорости укажите `<OptimizationPreference>Speed</OptimizationPreference>` в проекте каждого конечного приложения. Пакеты EMI и SmartPackager эту настройку в проект клиента или сервера не передают.
 
-| Модуль | Назначение | Фреймворк |
-|---|---|---|
-| EMI | Ядро: RPC, индикаторы, NGC, middleware, headless | netstandard2.1 |
-| EMI.NetTCPV3 | TCP-транспорт с сегментацией пакетов | netstandard2.1 |
-| EMI.NetUDPv2 | Актуальный UDP-транспорт с надёжной доставкой (версия протокола 3) | netstandard2.1 |
-| EMI.NetUDP | Предыдущая реализация UDP-транспорта | netstandard2.1 |
-| EMI.SyncInterface | IL-emit компилятор интерфейсов в RPC | netstandard2.1 |
-| EMI.NetStream | Удалённые потоки и загрузка файлов | netstandard2.1 |
-| EMI.DebugServer | Серверный мост для отладчика | net9.0 |
-| EMI.Debugger | WPF-отладчик | net9.0-windows |
+[Инструкция для JIT и NativeAOT](docs/getting-started.md#checks) описывает отдельные процессы, проверку несовпадения модулей и диагностическую сборку. [Отправка и приём RPC](docs/notifications.md) показывают время и выделения памяти до и после изменений в обработке уведомлений. Для игрового сервера приведены [пример тика](docs/delivery.md#отправка-за-один-игровой-тик), [расходы на открытие пачек и обслуживание UDP](docs/batch-cost.md) и [нагрузка на 32 клиентах при 60 Гц](docs/ticks.md). [Измерения](docs/measurements.md) отделяют локальные тесты от симуляции маршрута. Результат на конкретном интернет-маршруте зависит от сети, оборудования и правил хостинга. Для проверки Steam на реальных учётных записях потребуется собственное окружение игры.
 
-## Зависимости для сборки
+Целевые платформы этой версии — .NET 10 JIT и NativeAOT. Совместимость с Unity, .NET Framework и сетевым форматом 7.x не заявлена.
 
-Проект использует библиотеку **[SmartPackager](https://github.com/pnemyakin/SmartPackager)** для бинарной сериализации. При клонировании репозитория необходимо также клонировать SmartPackager в соседний каталог:
-
-```
-Projects/
-├── EMI/          ← этот репозиторий
-└── SmartPackager/ ← https://github.com/pnemyakin/SmartPackager
-```
-
-## Документация
-
-Подробное описание архитектуры, API и примеры использования находятся в каталоге [docs](docs/).
-
-## Лицензия
-
-Смотри [LICENSE.txt](LICENSE.txt).
+[Техническое задание](docs/emi-8.md) · [Лицензия MIT](LICENSE.txt)

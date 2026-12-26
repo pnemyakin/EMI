@@ -33,60 +33,16 @@ namespace EMI.Test
     }
 
     [TestClass]
-    public class Test_PacketType
+    public class Test_FrameKinds
     {
-        [TestMethod("Все значения PacketType уникальны")]
-        public void AllValues_AreUnique()
+        [TestMethod]
+        public void FramesAndFlagsAreDistinct()
         {
-            var values = Enum.GetValues(typeof(PacketType)).Cast<byte>().ToList();
-            Assert.AreEqual(values.Count, values.Distinct().Count());
-        }
-
-        [TestMethod("PacketType содержит ожидаемые значения")]
-        public void ExpectedValues_Exist()
-        {
-            Assert.IsTrue(Enum.IsDefined(typeof(PacketType), (byte)0)); // None
-            Assert.IsTrue(Enum.IsDefined(typeof(PacketType), PacketType.Ping_Send));
-            Assert.IsTrue(Enum.IsDefined(typeof(PacketType), PacketType.Ping_Receive));
-            Assert.IsTrue(Enum.IsDefined(typeof(PacketType), PacketType.RPC_Simple));
-            Assert.IsTrue(Enum.IsDefined(typeof(PacketType), PacketType.RPC_Return));
-            Assert.IsTrue(Enum.IsDefined(typeof(PacketType), PacketType.RPC_Returned));
-            Assert.IsTrue(Enum.IsDefined(typeof(PacketType), PacketType.RPC_Forwarding));
-        }
-
-        [TestMethod("PacketType.None == 0")]
-        public void None_IsZero()
-        {
-            Assert.AreEqual(0, (byte)PacketType.None);
+            var values = Enum.GetValues<FrameKind>();
+            Assert.AreEqual(values.Length, values.Distinct().Count());
+            Assert.AreEqual(0, (int)(FrameKind.Address & FrameKind.Forwarded));
+            Assert.IsFalse(values.Contains(FrameKind.Call | FrameKind.Address));
+            Assert.IsFalse(values.Contains(FrameKind.Call | FrameKind.Forwarded));
         }
     }
-
-    [TestClass]
-    public class Test_RCType
-    {
-        [TestMethod("Все значения RCType уникальны")]
-        public void AllValues_AreUnique()
-        {
-            var values = Enum.GetValues(typeof(RCType)).Cast<byte>().ToList();
-            Assert.AreEqual(values.Count, values.Distinct().Count());
-        }
-
-        [TestMethod("RCType содержит ожидаемые значения")]
-        public void ExpectedValues_Exist()
-        {
-            Assert.IsTrue(Enum.IsDefined(typeof(RCType), RCType.Fast));
-            Assert.IsTrue(Enum.IsDefined(typeof(RCType), RCType.Guaranteed));
-            Assert.IsTrue(Enum.IsDefined(typeof(RCType), RCType.ReturnWait));
-            Assert.IsTrue(Enum.IsDefined(typeof(RCType), RCType.Forwarding));
-            Assert.IsTrue(Enum.IsDefined(typeof(RCType), RCType.FastForwarding));
-        }
-
-        [TestMethod("Количество значений RCType == 5")]
-        public void Count_IsFive()
-        {
-            Assert.AreEqual(5, Enum.GetValues(typeof(RCType)).Length);
-        }
-    }
-
-    // RequestRatePing.cs (Ping class) не включён в EMI.csproj — dead code, тесты убраны
 }

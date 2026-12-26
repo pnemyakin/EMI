@@ -17,5 +17,7 @@ namespace EMI
 
         /// <inheritdoc/>
         public void Post(Action call) => call();
+
+        void IRpcDispatcher.PostInvocation(RpcInvocation invocation) => invocation.Posted.Start();
     }
 }
