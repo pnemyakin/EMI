@@ -56,16 +56,17 @@ public sealed class RpcConcurrencyGroup
 public sealed class RpcBinding : IDisposable
 {
     private readonly Client _client;
+    internal Client Connection => _client;
     private readonly CancellationTokenSource _stop = new();
     private readonly System.Threading.Lock _gate = new();
     private int _users;
     private volatile bool _closed;
-    internal readonly RpcImplementation? Implementation;
+    private object? _handler;
+    private Delegate[]? _invokers;
     internal readonly ForwardRoute? Route;
     internal readonly BindingOptions Options;
     internal readonly int FirstIndex;
     internal readonly int MethodCount;
-    internal readonly Delegate[]? Invokers;
     public string Contract { get; }
     public long Instance { get; }
     public RpcAddress Address { get; }
@@ -80,31 +81,61 @@ public sealed class RpcBinding : IDisposable
         Contract = descriptor.Name;
         Instance = instance;
         Address = address;
-        Implementation = implementation;
         Route = route;
         Options = options;
         FirstIndex = first;
         MethodCount = methods.Length;
         if (implementation == null) return;
+        _handler = implementation.Handler;
+        _invokers = ResolveInvokers(implementation, methods, first);
+    }
+
+    private static Delegate[] ResolveInvokers(RpcImplementation implementation, RegisteredMethod[] methods, int first)
+    {
         // A hand-written descriptor and a generated proxy may declare the same
-        // methods in different orders. Resolve that permutation once when binding.
-        Invokers = implementation.Invokers;
+        // methods in different orders. Resolve that permutation once per implementation.
         for (int i = 0; i < methods.Length; ++i)
         {
             if (methods[i].Index == first + i) continue;
-            Invokers = new Delegate[methods.Length];
+            var ordered = new Delegate[methods.Length];
             for (int j = 0; j < methods.Length; ++j)
-                Invokers[methods[j].Index - first] = implementation.Invokers[j];
-            break;
+                ordered[methods[j].Index - first] = implementation.Invokers[j];
+            return ordered;
+        }
+        return implementation.Invokers;
+    }
+
+    /// <summary>
+    /// Keeps the address, options and pending queue. Calls already admitted for execution
+    /// retain the old implementation. Queued calls select the implementation when they start.
+    /// </summary>
+    public void Replace(RpcImplementation implementation)
+    {
+        ArgumentNullException.ThrowIfNull(implementation);
+        ObjectDisposedException.ThrowIf(_closed, this);
+        if (Route != null || Shared) throw new InvalidOperationException("Only a local binding can be replaced");
+        if (implementation.Description.Name != Contract) throw new InvalidOperationException("Different contract");
+        if (!implementation.Compatible(_client)) throw new InvalidOperationException("Incompatible session");
+        var methods = _client.Configuration.Resolve(implementation.Description, out int first);
+        var invokers = ResolveInvokers(implementation, methods, first);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            _handler = implementation.Handler;
+            _invokers = invokers;
         }
     }
 
-    internal bool Enter(out CancellationToken token)
+    internal bool Enter(RpcInvocation item, out CancellationToken token, out Delegate? invoker)
     {
         lock (_gate)
         {
             token = default;
+            invoker = null;
             if (_closed) return false;
+            // Capture both parts together before decoding, including for asynchronous invokers.
+            item.Handler = _handler!;
+            invoker = _invokers?[item.Method.Index - FirstIndex];
             ++_users;
             token = _stop.Token;
             return true;
@@ -122,6 +153,8 @@ public sealed class RpcBinding : IDisposable
         {
             if (_closed) return;
             _closed = true;
+            _handler = null;
+            _invokers = null;
             ++_users; // keep the source alive until cancellation callbacks finish
         }
         _client.Unbind(this);

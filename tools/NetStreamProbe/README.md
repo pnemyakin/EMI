@@ -14,9 +14,11 @@ $probe = './tools/NetStreamProbe/bin/Release/net10.0/NetStreamProbe.dll'
 На сервере используйте его локальный адрес интерфейса, на клиенте — доступный адрес сервера и тот же порт. Проводите опыт в контролируемой сети. Демонстрация принимает одного участника без аутентификации, не открывает файлы с диска и завершается после отключения. Пример для одной машины использует loopback.
 
 ```powershell
-# Сервер
+# Сервер, из корня EMI
+$probe = './tools/NetStreamProbe/bin/Release/net10.0/NetStreamProbe.dll'
 dotnet $probe host udp '127.0.0.1#47600' 128
-# Клиент в другой консоли после READY
+# Клиент после READY, из корня EMI во второй консоли
+$probe = './tools/NetStreamProbe/bin/Release/net10.0/NetStreamProbe.dll'
 dotnet $probe get udp '127.0.0.1#47600' 128 1024 2
 ```
 

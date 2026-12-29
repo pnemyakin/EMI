@@ -128,10 +128,11 @@ internal static class EMIHandshake
     {
         if (buffer.IsEmpty()) throw new IOException("Disconnected during handshake");
         var r = new WireReader(buffer.Bytes.AsSpan(buffer.Offset, buffer.Length - buffer.Offset));
-        int header = r.Int32();
-        if ((header & 65535) != Magic || (byte)(header >> 16) != ProtocolVersion)
-            throw new EMIHandshakeException(HandshakeRejectReason.LibraryVersionMismatch, "Incompatible EMI version", (byte)(header >> 16));
-        var kind = (MessageType)(header >> 24);
+        var header = r.Take(4);
+        byte version = header[2];
+        if (BinaryPrimitives.ReadUInt16LittleEndian(header) != Magic || version != ProtocolVersion)
+            throw new EMIHandshakeException(HandshakeRejectReason.LibraryVersionMismatch, "Incompatible EMI version", version);
+        var kind = (MessageType)header[3];
         if (kind == MessageType.Reject)
         {
             var reason = (HandshakeRejectReason)r.Take(1)[0];

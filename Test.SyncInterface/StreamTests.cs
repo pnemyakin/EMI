@@ -166,7 +166,7 @@ public sealed class StreamTests
             Interlocked.Increment(ref opened);
             return new MemoryStream([1, 2, 3]);
         }, maximumStreams: 1, openTimeout: TimeSpan.FromMilliseconds(450));
-        var api = IFileSourceRpc.Remote(client, new(files.Address));
+        var api = IFileSourceRpc.Remote(client, files.Address);
         long abandoned = await api.OpenFile("lost");
         Assert.IsTrue(abandoned > 0);
         await SessionTests.Rejected(api.OpenFile("excess"), RpcError.HandlerFailed);
@@ -182,6 +182,37 @@ public sealed class StreamTests
         CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, data);
         await remote.CloseAsync();
         await SessionTests.Until(() => files.OpenStreams == 0);
+    }
+
+    [TestMethod, Timeout(15000)]
+    public async Task ReboundCatalogHasFreshAddressAndStreamSupportsSynchronousConsumers()
+    {
+        using var loop = new Loop();
+        await using var server = new Server(loop.Service, Config, SessionTests.Quiet);
+        server.Start("host");
+        await using var client = new Client(loop.Service, Config, SessionTests.Quiet);
+        Assert.IsTrue(await client.Connect("user"));
+        var peer = await server.Accept();
+        using var previous = new FilesHost(peer, 42, _ => new MemoryStream([1]));
+        RpcAddress old = previous.Address;
+        Assert.AreNotEqual(42L, old.Value);
+        previous.Dispose();
+        using var next = new FilesHost(peer, 42, _ => new MemoryStream([2]));
+        Assert.AreNotEqual(old, next.Address);
+        using var sink = new MemoryStream();
+        await SessionTests.Rejected(FileDownloader.Download(client, old, "file", sink), RpcError.HandlerNotRegistered);
+        Assert.IsTrue(await FileDownloader.Download(client, next.Address, "file", sink));
+        CollectionAssert.AreEqual(new byte[] { 2 }, sink.ToArray());
+        using var host = NetStreamHost.Create(peer, new MemoryStream());
+        await using var stream = await NetStreamRemote.Open(client, host.ID);
+        using var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true);
+        writer.Write(42);
+        writer.Flush();
+        stream.SetLength(6);
+        stream.Position = 0;
+        using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, leaveOpen: true);
+        Assert.AreEqual(42, reader.ReadInt32());
+        Assert.AreEqual(6L, stream.Length);
     }
 
     [TestMethod, Timeout(15000)]

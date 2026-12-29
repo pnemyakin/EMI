@@ -165,14 +165,17 @@ namespace EMI.Test
 
         [TestMethod("ThreadPool: исполняет не на текущем потоке")]
         [Timeout(5000)]
-        public void ThreadPool_RunsOffThread()
+        public async Task ThreadPool_RunsOffThread()
         {
-            int tid = Thread.CurrentThread.ManagedThreadId;
-            int ranOn = -1;
-            using var done = new ManualResetEventSlim(false);
-            ThreadPoolDispatcher.Instance.Post(() => { ranOn = Thread.CurrentThread.ManagedThreadId; done.Set(); });
-            Assert.IsTrue(done.Wait(2000), "вызов должен выполниться на пуле");
-            Assert.AreNotEqual(tid, ranOn);
+            // MSTest itself can run on a worker. Give the caller a distinct thread
+            // and await the callback without occupying the pool it needs to run on.
+            var done = new TaskCompletionSource<Thread>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var caller = new Thread(() =>
+                ThreadPoolDispatcher.Instance.Post(() => done.SetResult(Thread.CurrentThread))) { IsBackground = true };
+            caller.Start();
+            var worker = await done.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.AreNotSame(caller, worker);
+            Assert.IsTrue(worker.IsThreadPoolThread, "вызов должен выполниться на пуле");
         }
 
         [TestMethod("SyncContext: постит в переданный контекст")]

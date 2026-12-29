@@ -34,8 +34,9 @@ var reply = await proxy.Echo(new Player { Name = "Лёд", Slots = [10, 11], Hea
 if (reply.Name != "Лёд" || reply.Slots![1] != 11 || reply.Health != 72) throw new InvalidDataException();
 #if LOBBY
 var invite = await Probe.Lobby.ILobbyRpc.Remote(client).Join(
-    new() { Name = "Учётная запись", Profile = new() { Icon = new(97) } }, timeout.Token);
-if (invite.Name != "Учётная запись" || invite.Profile.Icon.Code != 97)
+    new() { Name = "Учётная запись", Profile = new() { Icon = new(97), Division = new(Probe.Lobby.Rank.Silver) } }, timeout.Token);
+if (invite.Name != "Учётная запись" || invite.Profile.Icon.Code != 97 ||
+    invite.Profile.Division.Rank != Probe.Lobby.Rank.Silver)
     throw new InvalidDataException("Lobby codec mismatch");
 #endif
 int calls = args.Length < 3 ? 1000 : int.Parse(args[2]);

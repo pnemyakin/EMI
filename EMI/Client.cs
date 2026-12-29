@@ -28,6 +28,7 @@ public sealed partial class Client : IAsyncDisposable, IDisposable
     private INetworkClient _raw = null!;
     private readonly RpcRateLimiter? _limiter;
     private int _started;
+    private string? _dialAddress;
     private volatile bool _active;
     private DisconnectInfo? _reason;
     private long _skipped, _otherWarnings;
@@ -73,11 +74,13 @@ public sealed partial class Client : IAsyncDisposable, IDisposable
     {
         if (_service == null || Interlocked.Exchange(ref _started, 1) != 0 || DisconnectReason != null)
             throw new InvalidOperationException("Create a new Client for each connection");
-        var raw = _service.GetNewClient();
+        _dialAddress = address;
+        INetworkClient? raw = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, _stop.Token);
         timeout.CancelAfter(_options.HandshakeTimeout);
         try
         {
+            raw = _service.GetNewClient();
             (raw as ITransportFeatures)?.UseBufferBudget(Buffers);
             if (raw is IReceiveSizeLimit limit) limit.MaxPacketSize = EMIHandshake.ControlLimit;
             if (!await raw.Connect(address, timeout.Token).ConfigureAwait(false))
@@ -93,10 +96,34 @@ public sealed partial class Client : IAsyncDisposable, IDisposable
         catch (Exception ex)
         {
             ReleaseEarly(Interlocked.Exchange(ref _early, null));
-            if (raw.IsConnect) raw.Disconnect("Handshake failed");
+            if (raw?.IsConnect == true) raw.Disconnect("Handshake failed");
             await CloseAsync(DisconnectCode.LostConnection, "Handshake failed").ConfigureAwait(false);
             if (ex is OperationCanceledException && !token.IsCancellationRequested)
                 throw new EMIHandshakeException(HandshakeRejectReason.Timeout, "Handshake timed out");
+            throw;
+        }
+    }
+
+    /// <summary>Retry the last outgoing dial after failure or disconnect, preserving transport,
+    /// configuration and options. Install fresh subscriptions on the new client before it connects.
+    /// No bindings, pending calls or events are carried over from this session.</summary>
+    public async Task<Client> ReconnectAsync(Action<Client>? configure = null, CancellationToken cancellationToken = default)
+    {
+        if (_service == null || _dialAddress == null || DisconnectReason == null)
+            throw new InvalidOperationException("Reconnect requires a closed outgoing connection");
+        await Completion.WaitAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var next = new Client(_service, Configuration, _options);
+        try
+        {
+            configure?.Invoke(next);
+            if (!await next.Connect(_dialAddress, cancellationToken).ConfigureAwait(false))
+                throw new IOException("Transport refused reconnection");
+            return next;
+        }
+        catch
+        {
+            await next.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
@@ -154,6 +181,11 @@ public sealed partial class Client : IAsyncDisposable, IDisposable
     {
         if (IsConnect && _raw is ITransportFeatures path) path.RecheckPath();
     }
+
+    /// <summary>Transport estimate in bytes per second. Zero if not connected or unavailable.</summary>
+    public int SendByteSpeed => IsConnect ? _raw.SendByteSpeed : 0;
+    /// <summary>Transport's current acceptance estimate for optional traffic, not a delivery receipt.</summary>
+    public float DeliveredRate => IsConnect ? _raw.DeliveredRate : 0;
 
     public DeliveryFeedback? Feedback => IsConnect ? (_raw as ITransportFeatures)?.Feedback : null;
 
@@ -278,13 +310,14 @@ public sealed partial class Client : IAsyncDisposable, IDisposable
         catch { /* Diagnostics cannot terminate a receive or cleanup loop. */ }
     }
 
-    private void Warn(RegisteredMethod method, RpcAddress address, RpcError code, Exception? ex = null)
+    private void Warn(RegisteredMethod method, RpcAddress address, RpcError code, Exception? ex = null, long? recipient = null)
     {
         var key = (method.Index, address, code);
         long count = _warnings.ContainsKey(key) || _warnings.Count < 4096
             ? _warnings.AddOrUpdate(key, 1, static (_, n) => n + 1)
             : Interlocked.Increment(ref _otherWarnings);
-        var warning = new RpcWarning(Id, Peer.Transport, method.Contract, method.Method.Signature, address, code, count, ex);
+        var warning = new RpcWarning(Id, Peer.Transport, method.Contract, method.Method.Signature, address, code, count, ex)
+        { Recipient = recipient };
         try
         {
             Warning?.Invoke(warning);

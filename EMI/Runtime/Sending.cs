@@ -122,7 +122,7 @@ public sealed partial class Client
     private int NotificationPrefix(MethodDescriptor m, RpcAddress address) =>
         1 + Configuration.IndexWidth + (address == default ? 0 : 8) + (m.Ordered >= 0 || m.Latest >= 0 ? 8 : 0);
 
-    private int Prefix(MethodDescriptor m, RpcAddress address, bool forwarded = false) =>
+    internal int Prefix(MethodDescriptor m, RpcAddress address, bool forwarded = false) =>
         NotificationPrefix(m, address) + (forwarded ? 8 : 0) + (m.RequiresReply ? 8 : 0);
 
     internal bool CanFit(RegisteredMethod method, RpcAddress address, int length) =>
@@ -406,7 +406,8 @@ public sealed partial class Client
         {
             CheckOutgoing(method.Method);
             id = checked(++_correlation);
-            if (!ReservePending(false)) throw new RpcException(RpcError.RpcBusy, method.Contract, method.Method.Signature, address);
+            if (!ReservePending(false))
+                throw new RpcException(RpcError.RpcBusy, method.Contract, method.Method.Signature, address) { AdmissionRefused = true };
             if (!_pending.TryAdd(id, pending))
             {
                 ReleasePending(false);
@@ -416,7 +417,7 @@ public sealed partial class Client
         try
         {
             if (!Enqueue(method, address, data, id, origin, null, out _))
-                throw new RpcException(RpcError.RpcBusy, method.Contract, method.Method.Signature, address);
+                throw new RpcException(RpcError.RpcBusy, method.Contract, method.Method.Signature, address) { AdmissionRefused = true };
             return await pending.Result.Task.WaitAsync(_options.ReplyTimeout, token).ConfigureAwait(false);
         }
         catch

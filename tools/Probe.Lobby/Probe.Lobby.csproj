@@ -5,8 +5,11 @@
     <Nullable>enable</Nullable>
     <IsAotCompatible>true</IsAotCompatible>
     <IsPackable>false</IsPackable>
+    <DefineConstants Condition="'$(ProbeSchema)' == 'enum'">$(DefineConstants);PROBE_ENUM</DefineConstants>
     <DefineConstants Condition="'$(ProbeSchema)' == 'width'">$(DefineConstants);PROBE_WIDTH</DefineConstants>
     <DefineConstants Condition="'$(ProbeSchema)' == 'rename'">$(DefineConstants);PROBE_RENAME</DefineConstants>
+    <DefineConstants Condition="'$(ProbeSchema)' == 'adapter'">$(DefineConstants);PROBE_ADAPTER</DefineConstants>
+    <DefineConstants Condition="'$(ProbeSchema)' == 'body'">$(DefineConstants);PROBE_BODY</DefineConstants>
     <DefineConstants Condition="'$(ProbeSchema)' == 'codec'">$(DefineConstants);PROBE_CODEC</DefineConstants>
     <DefineConstants Condition="'$(ProbeSchema)' == 'contract'">$(DefineConstants);PROBE_CONTRACT</DefineConstants>
   </PropertyGroup>

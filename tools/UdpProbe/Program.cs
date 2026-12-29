@@ -90,7 +90,7 @@ if (args.Length == 5 && args[4] == "receiver")
         {
             var output = streamOutputs[n];
             long previous = 0;
-            if (!await FileDownloader.Download(guests[n], 1, "content", output, _ =>
+            if (!await FileDownloader.Download(guests[n], RpcAddress.Default, "content", output, _ =>
                 {
                     long now = Stopwatch.GetTimestamp();
                     if (previous == 0) firstBlock[n] = Stopwatch.GetElapsedTime(begin, now).TotalMilliseconds;
@@ -197,7 +197,7 @@ try
         .Select(p => new IPEndPoint(IPAddress.Loopback, int.Parse(p)).Serialize()).ToArray();
     for (int i = 0; !raw && i < users; ++i)
     {
-        if (files) hosts.Add(new FilesHost(await server!.Accept(token), 1, _ => new MemoryStream(payload, false)));
+        if (files) hosts.Add(new FilesHost(await server!.Accept(token), 0, _ => new MemoryStream(payload, false)));
         else
         {
             var c = (NetUDPClient)await udp!.AcceptClient(token);

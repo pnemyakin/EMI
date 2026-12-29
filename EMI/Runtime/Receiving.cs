@@ -331,7 +331,7 @@ public sealed partial class Client
             if (!(running = Budget.TryRun()) || Owner != null && !(global = Owner.Budget.TryRun()) ||
                 group != null && !(grouped = group.Enter()))
             { Reject(item, RpcError.RpcBusy); return; }
-            if (!(entered = binding.Enter(out var lifetime)))
+            if (!(entered = binding.Enter(item, out var lifetime, out var invoker)))
             { Reject(item, RpcError.HandlerNotRegistered); return; }
 
             if (binding.Route != null)
@@ -361,7 +361,6 @@ public sealed partial class Client
                 }, item);
             item.Begin(token);
             decoding = true;
-            var invoker = binding.Invokers![item.Method.Index - binding.FirstIndex];
             if (invoker is RpcNotificationInvoker notify)
             {
                 reuse = item.Id == 0 && item.Order == null && item.Latest == null;
@@ -370,7 +369,7 @@ public sealed partial class Client
                     Reject(item, RpcError.HandlerTimeout);
                 return;
             }
-            var execution = ((RpcInvoker)invoker)(item);
+            var execution = ((RpcInvoker)invoker!)(item);
             // An asynchronous suffix may overlap. For a synchronous completion release
             // this handler's slot before dispatching the next command in the channel.
             if (item.Order != null && !execution.IsCompleted)
@@ -426,9 +425,20 @@ public sealed partial class Client
             var destinations = route(this, item.Method, item.Address).Distinct().ToArray();
             if (item.Superseded) return;
             if (destinations.Length == 0) { Reject(item, RpcError.RouteDenied); return; }
-            if (m.RequiresReply && destinations.Length != 1 || destinations.Any(d =>
-                d.Client.Owner != Owner || !d.Client.IsConnect || d.Client == this))
+            bool Eligible(ForwardTarget d) => d.Client != null && d.Client != this &&
+                d.Client.Owner == Owner && d.Client.IsConnect && d.Address.Value >= 0;
+            if (m.Direction == RpcDirection.ToServer || m.RequiresReply &&
+                (destinations.Length != 1 || !Eligible(destinations[0])))
             { Reject(item, RpcError.RouteUnavailable); return; }
+            // A route is a snapshot. A departed member must not suppress a group notification.
+            int count = 0;
+            foreach (var target in destinations)
+            {
+                if (Eligible(target)) destinations[count++] = target;
+                else if (target.Client != this)
+                    Warn(item.Method, target.Address, RpcError.RouteUnavailable, recipient: target.Client?.Id);
+            }
+            if (count == 0) { Reject(item, RpcError.RouteUnavailable); return; }
 #if EMI_PROFILE
             if (NetworkProfiler.Active?.Method(item.Method, RpcFlow.Forward) is { } forward)
             {
@@ -437,7 +447,9 @@ public sealed partial class Client
             }
 #endif
             var first = destinations[0];
-            using var body = !m.RequiresReply && destinations.All(t => t.Address == first.Address)
+            bool shared = !m.RequiresReply;
+            for (int i = 1; i < count && shared; ++i) shared = destinations[i].Address == first.Address;
+            using var body = shared
                 ? first.Client.RentShared(item.Method, first.Address, item.BodyBytes, Buffers, Id)
                 : new RpcPayload(item.BodyBytes, budget: Buffers);
             item.Body.CopyTo(body.Span);
@@ -447,10 +459,18 @@ public sealed partial class Client
             item.ReleaseInput();
             if (!m.RequiresReply)
             {
-                foreach (var target in destinations)
+                for (int i = 0; i < count; ++i)
                 {
+                    var target = destinations[i];
                     try { target.Client.Notify(item.Method, target.Address, body, Id); }
-                    catch (Exception ex) { Warn(item.Method, target.Address, RpcError.RouteUnavailable, ex); }
+                    catch (Exception ex)
+                    {
+                        // The first leg has already completed. Do not silently leave a replica
+                        // alive across a hole in a guaranteed notification stream.
+                        if (!m.Fast && target.Client.IsConnect)
+                            _ = target.Client.CloseAsync(DisconnectCode.GuaranteeLost, "Guaranteed forwarding failed");
+                        Warn(item.Method, target.Address, RpcError.RouteUnavailable, ex, target.Client.Id);
+                    }
                 }
                 return;
             }

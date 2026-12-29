@@ -105,6 +105,15 @@ public sealed class NetworkConfiguration
     private readonly Lazy<IReadOnlyDictionary<string, string>> _contractHashes;
     private readonly Lazy<string> _contractList;
     public static NetworkConfiguration Empty { get; } = new NetworkConfigurationBuilder().Build();
+
+    /// <summary>Build a closed registry from the chosen modules before opening any connection.</summary>
+    public static NetworkConfiguration Create(params IContractModule[] modules)
+    {
+        ArgumentNullException.ThrowIfNull(modules);
+        var builder = new NetworkConfigurationBuilder();
+        foreach (var module in modules) builder.AddModule(module);
+        return builder.Build();
+    }
     public int IndexWidth { get; }
     public int MethodCount => _byIndex.Length - 1;
     public string Hash { get; }

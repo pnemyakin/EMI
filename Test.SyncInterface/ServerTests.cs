@@ -10,6 +10,79 @@ namespace Test.SyncInterface;
 [TestClass]
 public sealed class ServerTests
 {
+    [TestMethod, Timeout(15000)]
+    public async Task ReconnectCreatesFreshSessionAndReusesDialSettings()
+    {
+        await using var pair = new Pair();
+        var original = pair.Local;
+        Assert.AreEqual(0, original.SendByteSpeed);
+        await pair.Open();
+        var old = pair.Proxy;
+        await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => original.ReconnectAsync());
+        Assert.AreEqual(1f, original.DeliveredRate);
+        await original.CloseAsync();
+        await pair.Peer.Completion;
+        Assert.AreEqual(0f, original.DeliveredRate);
+        var game = new Movement();
+        await using var second = await original.ReconnectAsync(c => IMovementRpc.Bind(c, game));
+        var peer = await pair.Server.Accept();
+        Assert.AreSame(original.Configuration, second.Configuration);
+        Assert.AreNotEqual(original.Id, second.Id);
+        Assert.AreEqual("player", peer.Peer.Source);
+        Assert.AreEqual(7, await IMovementRpc.Remote(peer).Health(2));
+        Assert.ThrowsException<IOException>(() => old.Move(1, 0, 0, 0));
+        Assert.IsTrue(second.IsConnect);
+    }
+
+    [TestMethod, Timeout(15000)]
+    public async Task PerSourceLimitIncludesExistingSessionsAcrossListenersAndReleasesSlots()
+    {
+        using var first = new Loop();
+        using var second = new Loop();
+        await using var server = new Server(Config, Quiet, new() { MaxConnectionsPerSource = 1 });
+        using var a = server.Listen(first.Service, "a", "first");
+        using var b = server.Listen(second.Service, "b", "second");
+        await using var client = new Client(first.Service, Config, Quiet);
+        Assert.AreEqual(default(ClockSnapshot), client.Clock);
+        Assert.IsTrue(await client.Connect("user"));
+        var peer = await server.Accept();
+        var denied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        second.Created = link => link.Peer.OnDispose = () => denied.TrySetResult();
+        var raw = second.Service.GetNewClient();
+        Assert.IsTrue(await raw.Connect("user", default));
+        await denied.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        raw.Disconnect("done");
+        second.Created = null;
+        Assert.AreEqual(1, server.Clients.Count);
+        await peer.CloseAsync();
+        await using var next = new Client(second.Service, Config, Quiet);
+        Assert.IsTrue(await next.Connect("user"));
+        Assert.AreEqual("second", (await server.Accept()).Peer.Transport);
+    }
+
+    [TestMethod, Timeout(15000)]
+    public async Task SessionFactoryMayRejectAfterHandshakeWithoutLeakingTheSourceSlot()
+    {
+        using var wire = new Loop();
+        int calls = 0;
+        var refused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new Server<Session>(Config, client =>
+        {
+            int number = Interlocked.Increment(ref calls);
+            if (number == 1) client.CloseAsync().GetAwaiter().GetResult();
+            return new(client, number);
+        }, Quiet, new() { MaxConnectionsPerSource = 1, MaxConnections = 1 });
+        server.AdmissionFailed += (_, _) => refused.TrySetResult();
+        server.Listen(wire.Service, "room", "external");
+        await using var first = new Client(wire.Service, Config, Quiet);
+        await first.Connect("same-source");
+        await refused.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.AreEqual(0, server.Clients.Count);
+        await using var second = new Client(wire.Service, Config, Quiet);
+        Assert.IsTrue(await second.Connect("same-source"));
+        Assert.AreEqual(2, server.Session(await server.Accept()).Number);
+    }
+
     [TestMethod, Timeout(20000)]
     public async Task SingleAdmissionSlotThreeTransportsTwoSessionsOneAddressSpace()
     {
@@ -150,7 +223,11 @@ public sealed class ServerTests
         await Rejected(p.Proxy.Open(), RpcError.RouteDenied);
         Assert.AreEqual(0, p.Peer.Load.PendingReplies);
         Assert.ThrowsException<InvalidOperationException>(() => p.Local.Forward(IMovementRpc.Description(), (_, _, _) => []));
-        Assert.ThrowsException<InvalidOperationException>(() => IMovementRpc.Broadcast([p.Local, p.Peer]).Open());
+        // The generated group deliberately excludes requests. Manual targets enforce it at runtime too.
+        var description = IMovementRpc.Description();
+        int request = description.Methods.Select((m, i) => (m, i)).Single(x => x.m.Signature == "Open()").i;
+        var group = RpcTarget.Group([p.Local, p.Peer], description);
+        Assert.ThrowsException<InvalidOperationException>(() => group.CheckSend(request));
         deny.Dispose();
         using var invalid = p.Peer.Forward(IMovementRpc.Description(), (_, _, _) => [new(p.Peer)]);
         await Rejected(IMovementRpc.Remote(p.Local, invalid.Address).Open(), RpcError.RouteUnavailable);

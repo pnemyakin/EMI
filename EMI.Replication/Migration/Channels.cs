@@ -30,15 +30,15 @@ internal struct Manifest
 [RpcContract("EMI.Migration.World.v1")]
 internal interface IWorldArchive
 {
-    [OnlyServer] Task<Manifest> Describe(Client peer);
-    [OnlyServer] Task<RawBuffer> Block(Client peer, string digest, int position, int count);
+    [ToServer] Task<Manifest> Describe(Client peer);
+    [ToServer] Task<RawBuffer> Block(Client peer, string digest, int position, int count);
 }
 
 [RpcContract("EMI.Migration.Witness.v1")]
 internal interface IVoteChannel
 {
-    [OnlyServer] Task<Stamp?> Read(CancellationToken token);
-    [OnlyServer] Task<bool> Advance(Stamp expected, Stamp next, CancellationToken token);
+    [ToServer] Task<Stamp?> Read(CancellationToken token);
+    [ToServer] Task<bool> Advance(Stamp expected, Stamp next, CancellationToken token);
 }
 
 /// <summary>Open on a separate peer or lobby connection. The game binds an authenticated witness endpoint per actor.</summary>

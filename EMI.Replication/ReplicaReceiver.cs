@@ -14,7 +14,7 @@ public interface IReplicaView<TCreate, TState>
 
 public sealed class ReplicaReceiver<TCreate, TState> : IDisposable, IAsyncDisposable
 {
-    private readonly record struct Record(Change Kind, Replica<TCreate, TState> Value);
+    private readonly record struct Record(Change Kind, Replica<TCreate, TState> Value, long BaseRevision, ulong Mask);
     private readonly record struct Retired(long Generation, long Subscription, bool Destroyed);
     private readonly record struct Release(EntityKey Key, Removal Reason, bool WasActive);
     private readonly object _gate = new();
@@ -66,7 +66,9 @@ public sealed class ReplicaReceiver<TCreate, TState> : IDisposable, IAsyncDispos
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_binding != null) throw new InvalidOperationException("Already receiving");
             _binding = _server.Bind(new(_schema.Protocol, this,
-                [Receive, ReplicaSchema<TCreate,TState>.InvalidDirection], static c => !c.IsServerSide));
+                _schema.LatestUpdates
+                    ? [Receive, ReplicaSchema<TCreate, TState>.InvalidDirection, Preview]
+                    : [Receive, ReplicaSchema<TCreate, TState>.InvalidDirection], static c => !c.IsServerSide));
             _server.Disconnected += Disconnected;
             try { ready = ReplicaSchema<TCreate, TState>.Ready(_target, Epoch, _binding.Address, true, cancellation); }
             catch { Dispose(); throw; }
@@ -124,7 +126,10 @@ public sealed class ReplicaReceiver<TCreate, TState> : IDisposable, IAsyncDispos
         }
     }
 
-    private ValueTask Receive(RpcInvocation call)
+    private ValueTask Receive(RpcInvocation call) => ReadBatch(call, preview: false);
+    private ValueTask Preview(RpcInvocation call) => ReadBatch(call, preview: true);
+
+    private ValueTask ReadBatch(RpcInvocation call, bool preview)
     {
         if (call.Client != _server || call.Client.IsServerSide || call.Forwarding.OriginalSender != null)
             throw new InvalidDataException("Unexpected replica source");
@@ -135,40 +140,41 @@ public sealed class ReplicaReceiver<TCreate, TState> : IDisposable, IAsyncDispos
         {
             // A delayed batch from a retired authority cannot mutate the recovered world.
             call.Decoded(true);
-            BinaryPrimitives.WriteInt32LittleEndian(call.Reply(sizeof(int)), (int)Receipt.Accepted);
+            if (!preview) BinaryPrimitives.WriteInt32LittleEndian(call.Reply(sizeof(int)), (int)Receipt.Accepted);
             return default;
         }
         int count = reader.Int32();
-        if (epoch != Epoch || count is < 1 or > 4096 || count > reader.Remaining / ReplicaSchema<TCreate,TState>.EntryHeader)
+        if (epoch != Epoch || count is < 1 or > 4096 || count > reader.Remaining / RecordHeader.Minimum)
             throw new InvalidDataException("Invalid snapshot header");
         // Validate and decode the entire batch before changing storage.
         var records = new Record[count];
         long collectionBytes = call.Client.MaxCollectionBytes;
         for (int i = 0; i < count; ++i)
         {
-            var header = reader.Take(ReplicaSchema<TCreate,TState>.EntryHeader);
-            var kind = (Change)header[0];
-            long id = BinaryPrimitives.ReadInt64LittleEndian(header[1..]);
-            long generation = BinaryPrimitives.ReadInt64LittleEndian(header[9..]);
-            long subscription = BinaryPrimitives.ReadInt64LittleEndian(header[17..]);
-            long revision = BinaryPrimitives.ReadInt64LittleEndian(header[25..]);
-            long address = BinaryPrimitives.ReadInt64LittleEndian(header[33..]);
-            int creation = BinaryPrimitives.ReadInt32LittleEndian(header[41..]);
-            int state = BinaryPrimitives.ReadInt32LittleEndian(header[45..]);
-            bool end = kind is Change.Hide or Change.Destroy;
-            if (!Enum.IsDefined(kind) || id <= 0 || generation <= 0 || subscription <= 0 || address < 0 ||
-                creation < 0 || state < 0 || kind != Change.Show && creation != 0 ||
-                (end ? state != 0 || revision != 0 : revision <= 0))
-                throw new InvalidDataException("Invalid replica entry");
-            var arguments = kind == Change.Show ? Decode(_schema.Creation, reader.Take(creation), ref collectionBytes) : default!;
-            var value = end ? default! : Decode(_schema.State, reader.Take(state), ref collectionBytes);
-            records[i] = new(kind, new(new(id, generation), subscription, revision, new(address), arguments, value));
+            var header = RecordHeader.Read(ref reader, _server.Configuration, _schema.Fields?.All ?? 0,
+                out int creation, out int state, out var address, out var primary, out var addresses);
+            if (preview && header.Kind != Change.Update)
+                throw new InvalidDataException("A preview must carry a complete state update");
+            var arguments = header.Kind == Change.Show
+                ? Decode(_schema.Creation, reader.Take(creation), ref collectionBytes) : default!;
+            var value = header.Terminal ? default! : header.Kind == Change.Fields
+                ? DecodeFields(reader.Take(state), header.Mask, ref collectionBytes)
+                : Decode(_schema.State, reader.Take(state), ref collectionBytes);
+            records[i] = new(header.Kind, new(header.Key, header.Subscription, header.Revision, address, arguments, value)
+                { PrimaryContract = primary, Addresses = addresses }, header.BaseRevision, header.Mask);
         }
         reader.Finish();
         call.Decoded(true);
         Receipt result = Receipt.Accepted;
         lock (_gate)
         {
+            if (preview)
+            {
+                // A datagram may precede Show or arrive after Hide. Apply only to an
+                // existing subscription. Loading storage gets the reliable final state.
+                if (!_disposed && _ready) foreach (var record in records) Apply(record);
+                return default;
+            }
             if (_disposed) result = Receipt.Paused;
             else if (!_ready)
             {
@@ -201,6 +207,17 @@ public sealed class ReplicaReceiver<TCreate, TState> : IDisposable, IAsyncDispos
         // Each record has an independent object graph. The entire batch shares one allocation cap.
         var reader = new WireReader(slice, remaining);
         var value = codec.Read(ref reader);
+        reader.Finish();
+        remaining = reader.RemainingCollectionBytes;
+        return value;
+    }
+
+    private TState DecodeFields(ReadOnlySpan<byte> slice, ulong mask, ref long remaining)
+    {
+        var fields = _schema.Fields!;
+        if (fields.Expand(mask) != mask) throw new InvalidDataException("Incomplete reference group");
+        var reader = new WireReader(slice, remaining);
+        var value = fields.ReadFields(ref reader, mask);
         reader.Finish();
         remaining = reader.RemainingCollectionBytes;
         return value;
@@ -254,10 +271,20 @@ public sealed class ReplicaReceiver<TCreate, TState> : IDisposable, IAsyncDispos
             _retired[id] = new(key.Generation, next.Subscription, record.Kind == Change.Destroy);
             return true;
         }
-        if (record.Kind == Change.Update && !same) return false;
+        bool update = record.Kind is Change.Update or Change.Fields;
+        if (update && !same) return false;
         if (loading && record.Kind == Change.Show) _loading.Remove(id);
         if (same && next.Revision <= current.Revision) return true;
-        if (same && record.Kind == Change.Update) next = next with { Creation = current.Creation };
+        if (update)
+        {
+            if (record.Kind == Change.Fields)
+            {
+                if (current.Revision != record.BaseRevision) return false;
+                next = next with { State = _schema.Fields!.Merge(current.State, next.State, record.Mask) };
+            }
+            next = next with { Creation = current.Creation, Address = current.Address,
+                PrimaryContract = current.PrimaryContract, Addresses = current.Addresses };
+        }
         if (!same)
         {
             if (exists) ReleaseView(current.Key, Removal.Hidden);

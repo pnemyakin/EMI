@@ -42,6 +42,7 @@ public class Server : IAsyncDisposable, IDisposable
     private readonly List<Listener> _listeners = [];
     private readonly HashSet<Task> _negotiating = [];
     private readonly Dictionary<(string, string), int> _sources = [];
+    private readonly Dictionary<string, int> _connectionsBySource = new(StringComparer.Ordinal);
     private readonly Dictionary<long, Client> _clients = [];
     private readonly HashSet<SharedBinding> _shared = [];
     private readonly Channel<Client> _accepted;
@@ -68,7 +69,8 @@ public class Server : IAsyncDisposable, IDisposable
         _options = options ?? new();
         _options.Validate();
         _limits = limits ?? new();
-        if (_limits.MaxConnections <= 0 || _limits.MaxHandshakes <= 0 || _limits.MaxPerSource <= 0 || _limits.AcceptCapacity <= 0)
+        if (_limits.MaxConnections <= 0 || _limits.MaxHandshakes <= 0 || _limits.MaxPerSource <= 0 ||
+            _limits.MaxConnectionsPerSource <= 0 || _limits.AcceptCapacity <= 0)
             throw new ArgumentOutOfRangeException(nameof(limits));
         _limits.Limits.Validate();
         Budget = new(_limits.Limits);
@@ -127,13 +129,16 @@ public class Server : IAsyncDisposable, IDisposable
                     }
                     var key = (peer.Transport, peer.Source);
                     _sources.TryGetValue(key, out int current);
-                    if (_handshakes >= _limits.MaxHandshakes || current >= _limits.MaxPerSource ||
+                    _connectionsBySource.TryGetValue(peer.Source, out int occupied);
+                    if (occupied >= _limits.MaxConnectionsPerSource ||
+                        _handshakes >= _limits.MaxHandshakes || current >= _limits.MaxPerSource ||
                         _clients.Count + _handshakes >= _limits.MaxConnections)
                     {
                         raw.Disconnect("Admission limit");
                         continue;
                     }
                     ++_handshakes;
+                    _connectionsBySource[peer.Source] = occupied + 1;
                     _sources[key] = current + 1;
                     var task = Task.Run(() => Admit(raw, peer));
                     _negotiating.Add(task);
@@ -162,6 +167,7 @@ public class Server : IAsyncDisposable, IDisposable
     {
         Client? client = null;
         bool held = true, reserved = false;
+        Exception? failure = null;
         // Reserve only after both sides have negotiated. A slow Hello does not take up a
         // place in the game's queue, and a rejected guest can never run a shared handler.
         void ReserveAccept()
@@ -194,6 +200,9 @@ public class Server : IAsyncDisposable, IDisposable
             lock (_gate)
             {
                 _stop.Token.ThrowIfCancellationRequested();
+                // A session factory may close this client synchronously. End may already
+                // have called Remove before the client was added to the active table.
+                if (client.DisconnectReason != null) throw new IOException("Session closed during admission");
                 foreach (var binding in _shared) binding.Attach(client);
                 ReleaseAdmission(peer);
                 held = false;
@@ -209,7 +218,7 @@ public class Server : IAsyncDisposable, IDisposable
         {
             if (client != null) await client.CloseAsync(DisconnectCode.Overload, "Connection refused").ConfigureAwait(false);
             if (raw.IsConnect) raw.Disconnect("Admission failed");
-            AdmissionFailed?.Invoke(peer, ex);
+            failure = ex;
         }
         finally
         {
@@ -218,10 +227,16 @@ public class Server : IAsyncDisposable, IDisposable
                 lock (_gate)
                 {
                     if (reserved) --_reservedAccepts;
-                    if (held) ReleaseAdmission(peer);
+                    if (held)
+                    {
+                        ReleaseAdmission(peer);
+                        ReleaseSource(peer.Source);
+                    }
                 }
             }
         }
+        // An observer can retry immediately without racing the old reservations.
+        if (failure != null) AdmissionFailed?.Invoke(peer, failure);
     }
 
     private void ReleaseAdmission(PeerIdentity peer)
@@ -229,6 +244,11 @@ public class Server : IAsyncDisposable, IDisposable
         --_handshakes;
         var key = (peer.Transport, peer.Source);
         if (--_sources[key] == 0) _sources.Remove(key);
+    }
+
+    private void ReleaseSource(string source)
+    {
+        if (--_connectionsBySource[source] == 0) _connectionsBySource.Remove(source);
     }
 
     protected virtual IRpcSession? CreateSession(Client client) => null;
@@ -240,6 +260,7 @@ public class Server : IAsyncDisposable, IDisposable
         {
             foreach (var shared in _shared) shared.Detach(client);
             if (!_clients.Remove(client.Id)) return;
+            ReleaseSource(client.Peer.Source);
         }
         ClientDisconnected?.Invoke(client, info);
     }

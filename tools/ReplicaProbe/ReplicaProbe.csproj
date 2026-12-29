@@ -4,12 +4,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <OutputType>Exe</OutputType>
     <OptimizationPreference>Speed</OptimizationPreference>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Shared/WindowsDeadline.cs" Link="WindowsDeadline.cs" />
     <ProjectReference Include="../../EMI.Replication/EMI.Replication.csproj" />
+    <ProjectReference Include="../../EMI.Generator/EMI.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../EMI.NetUDP/EMI.NetUDP.csproj" />
     <ProjectReference Include="../../EMI.NetTCP/EMI.NetTCP.csproj" />
     <ProjectReference Include="../../../SmartPackager/SmartPackager.Generator/SmartPackager.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>

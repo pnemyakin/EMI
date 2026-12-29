@@ -7,6 +7,18 @@ public sealed class RpcContractAttribute(string? name = null) : Attribute
     public string? Name { get; } = name;
 }
 
+/// <summary>Identifies generated RPC callback types for compile-time checks.</summary>
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+[AttributeUsage(AttributeTargets.Delegate)]
+public sealed class RpcHandlerAttribute : Attribute;
+
+/// <summary>Stable role for a transmitted argument. Repeated wire types default to the parameter name.</summary>
+[AttributeUsage(AttributeTargets.Parameter)]
+public sealed class RpcArgumentAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}
+
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class OneWayAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Method)]
@@ -23,8 +35,17 @@ public sealed class LatestAttribute(ushort group = 0) : Attribute
 {
     public ushort Group { get; } = group;
 }
+/// <summary>Sent by a client to the server.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class ToServerAttribute : Attribute;
+/// <summary>Sent by the server to a client.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class ToClientAttribute : Attribute;
+
+[Obsolete("Use [ToServer] for EMI 8. In EMI 7.1 OnlyServer meant the sender. Use [ToClient] when porting that behavior.")]
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class OnlyServerAttribute : Attribute;
+[Obsolete("Use [ToClient] for EMI 8. In EMI 7.1 OnlyClient meant the sender. Use [ToServer] when porting that behavior.")]
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class OnlyClientAttribute : Attribute;
 
@@ -57,6 +78,8 @@ public enum RpcError : byte
 public sealed class RpcException(RpcError code, string contract, string method, RpcAddress address)
     : Exception($"{contract}.{method} [{address.Value}]: {code}")
 {
+    // Only a request refused before enqueue is safe for the publisher to retry locally.
+    internal bool AdmissionRefused { get; init; }
     public RpcError Code { get; } = code;
     public string Contract { get; } = contract;
     public string Method { get; } = method;
@@ -70,4 +93,8 @@ public enum DisconnectCode : byte
 public enum DisconnectSource : byte { Local, Remote, Transport }
 public sealed record DisconnectInfo(DisconnectCode Code, DisconnectSource Source, string Explanation);
 public sealed record RpcWarning(long Connection, string Transport, string Contract, string Method,
-    RpcAddress Address, RpcError Error, long Count, Exception? Exception = null);
+    RpcAddress Address, RpcError Error, long Count, Exception? Exception = null)
+{
+    /// <summary>Local id of the failed relay destination, when one was selected.</summary>
+    public long? Recipient { get; init; }
+}

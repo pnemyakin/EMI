@@ -72,6 +72,27 @@ namespace EMI.Test
             }
         }
 
+        [TestMethod("LZ4: префиксы входного буфера и пакета не попадают в результат")]
+        public void LZ4_RoundTrip_RespectsOffsets()
+        {
+            var lz4 = new LZ4Middleware { MinSizeToCompress = 64 };
+            foreach (int length in new[] { 10, 1024 })
+            {
+                var input = new EasyArray(length + 1) { Offset = 1 };
+                input.Bytes[0] = 0xFE;
+                input.Bytes.AsSpan(input.Offset).Fill(0x42);
+                using var encoded = lz4.ProcessOutgoing(input);
+                Assert.AreEqual(length < 64 ? (byte)0 : (byte)1, encoded.Bytes[encoded.Offset]);
+
+                var frame = new EasyArray(encoded.Length - encoded.Offset + 2) { Offset = 2 };
+                frame.Bytes[0] = 0xFF;
+                encoded.Bytes.AsSpan(encoded.Offset, encoded.Length - encoded.Offset).CopyTo(frame.Bytes.AsSpan(frame.Offset));
+                using var decoded = lz4.ProcessIncoming(frame);
+                Assert.IsTrue(input.Bytes.AsSpan(input.Offset).SequenceEqual(
+                    decoded.Bytes.AsSpan(decoded.Offset, decoded.Length - decoded.Offset)));
+            }
+        }
+
         [TestMethod("LZ4: пустой массив — ошибка на входе")]
         public void LZ4_EmptyInput_ThrowsOnIncoming()
         {

@@ -44,7 +44,7 @@ internal static class Direct
                 name => name == "payload" ? new MemoryStream(file, writable: false) : null, maximumStreams: 1);
             using var handler = ILatencyRpc.Bind(peer, new Latency());
             var ready = new byte[12];
-            BinaryPrimitives.WriteInt64LittleEndian(ready, files.Address);
+            BinaryPrimitives.WriteInt64LittleEndian(ready, files.Address.Value);
             BinaryPrimitives.WriteInt32LittleEndian(ready.AsSpan(8), file.Length);
 #if EMI_PROFILE
             using var sending = NetworkProfiler.Start();
@@ -82,7 +82,7 @@ internal static class Direct
 #endif
         var startCpu = process.TotalProcessorTime;
         var timer = Stopwatch.StartNew();
-        var transfer = FileDownloader.Download(client, source, "payload", destination, _ =>
+        var transfer = FileDownloader.Download(client, new RpcAddress(source), "payload", destination, _ =>
         {
             double elapsed = timer.Elapsed.TotalMilliseconds;
             if (prior == 0) first = elapsed;

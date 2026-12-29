@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using EMI.NGC;
 
 namespace EMI.Network
@@ -48,7 +49,7 @@ namespace EMI.Network
                 {
                     var compressed = new PacketBuffer(HEADER_SIZE_COMPRESSED + n, Budget);
                     compressed.Bytes[0] = FLAG_COMPRESSED;
-                    WriteInt32LE(compressed.Bytes, 1, inputLen);
+                    BinaryPrimitives.WriteInt32LittleEndian(compressed.Bytes.AsSpan(1), inputLen);
                     Buffer.BlockCopy(scratch.Bytes, HEADER_SIZE_COMPRESSED, compressed.Bytes, HEADER_SIZE_COMPRESSED, n);
                     return compressed;
                 }
@@ -85,7 +86,7 @@ namespace EMI.Network
                 if (inputLen < HEADER_SIZE_COMPRESSED)
                     throw new InvalidOperationException("LZ4Middleware: compressed packet too short");
 
-                int originalSize = ReadInt32LE(input.Bytes, input.Offset + 1);
+                int originalSize = BinaryPrimitives.ReadInt32LittleEndian(input.Bytes.AsSpan(input.Offset + 1));
                 if (originalSize <= 0 || originalSize > maxSize || originalSize > 255L * (inputLen - HEADER_SIZE_COMPRESSED))
                     throw new InvalidOperationException($"LZ4Middleware: invalid original size {originalSize}");
 
@@ -107,22 +108,6 @@ namespace EMI.Network
             }
 
             throw new InvalidOperationException($"LZ4Middleware: unknown flag byte 0x{flag:X2}");
-        }
-
-        private static void WriteInt32LE(byte[] buf, int offset, int value)
-        {
-            buf[offset] = (byte)(value);
-            buf[offset + 1] = (byte)(value >> 8);
-            buf[offset + 2] = (byte)(value >> 16);
-            buf[offset + 3] = (byte)(value >> 24);
-        }
-
-        private static int ReadInt32LE(byte[] buf, int offset)
-        {
-            return buf[offset]
-                | (buf[offset + 1] << 8)
-                | (buf[offset + 2] << 16)
-                | (buf[offset + 3] << 24);
         }
     }
 
@@ -373,8 +358,9 @@ namespace EMI.Network
 
         private static int Hash(byte[] data, int offset)
         {
-            uint val = (uint)(data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24));
-            return (int)((val * 2654435761u) >> (32 - 14)) & (HASHTABLESIZE - 1);
+            uint val = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset));
+            // LZ4 selects the upper bits of a 32-bit product even in checked builds.
+            return (int)(unchecked(val * 2654435761u) >> (32 - 14)) & (HASHTABLESIZE - 1);
         }
 
         private static int EmitLastLiterals(byte[] input, int anchor, int litLength,

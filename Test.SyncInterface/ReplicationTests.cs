@@ -13,7 +13,7 @@ namespace Test.SyncInterface;
 [RpcContract]
 public interface IBuilder
 {
-    [OnlyServer] Task<bool> TryDemolish(long id, long generation, Client caller);
+    [ToServer] Task<bool> TryDemolish(long id, long generation, Client caller);
 }
 
 public sealed partial class ReplicaDoor
@@ -25,7 +25,7 @@ public sealed partial class ReplicaDoor
 }
 
 [TestClass]
-public sealed class ReplicationTests
+public sealed partial class ReplicationTests
 {
     private static readonly ReplicaSchema<int, int> Schema = new("doors", Test_SyncInterfacePacks.Number, Test_SyncInterfacePacks.Number);
     private static readonly NetworkConfiguration Configuration = new NetworkConfigurationBuilder()
@@ -71,11 +71,13 @@ public sealed class ReplicationTests
         public readonly ReplicaHost<int, int> Host;
         public readonly Movement Handler = new();
         public readonly List<(Client Client, Client Peer, ReplicaReceiver<int,int> Replica, Scene Scene, Link Link)> Users = [];
-        public World(PublicationOptions? options = null, Engine? engine = null, bool bind = false)
+        public World(PublicationOptions? options = null, Engine? engine = null, bool bind = false,
+            Action<Client, EntityKey, ReplicaBindings>? many = null, RpcLimits? limits = null, ServerOptions? serverLimits = null)
         {
-            Server = new(Loop.Service, Configuration, Quiet);
+            Server = new(Loop.Service, Configuration, limits == null ? Quiet : Quiet with { Limits = limits }, serverLimits);
             Host = new(Server, Schema, engine, options ?? Manual)
             {
+                BindMany = many,
                 Bind = bind ? (client, entity) => IMovementRpc.Bind(client, Handler, entity.Id) : null
             };
             Server.Start("world");
@@ -273,11 +275,11 @@ public sealed class ReplicationTests
         Assert.AreEqual(1, removed);
     }
 
-    [TestMethod, Timeout(15000)]
-    public async Task ManualExternalSourceDoesNoPollingAndTargetsOnlyRequestedPairs()
+    [DataTestMethod, DataRow(0, 2), DataRow(512 * 1024, 1), Timeout(15000)]
+    public async Task ManualExternalSourceDoesNoPollingAndTargetsOnlyRequestedPairs(int cacheBytes, int readsPerBroadcast)
     {
         var engine = new Engine();
-        await using var w = new World(engine: engine);
+        await using var w = new World(Manual with { SharedSnapshotBytes = cacheBytes }, engine);
         var key = w.Host.Track(99999, Visibility.Everyone);
         for (int i = 1; i < 20001; ++i) w.Host.Track(i);
         await w.Join();
@@ -286,34 +288,34 @@ public sealed class ReplicationTests
         engine.Door.State = 1;
         engine.Door.State = 2;
         await w.Host.FlushAsync();
-        Assert.AreEqual(2, engine.Reads);
+        Assert.AreEqual(readsPerBroadcast, engine.Reads);
         var a = w.Users[0];
         var b = w.Users[1];
         engine.Door.State = 3;
         await Task.Delay(50);
         Assert.AreEqual(0L, await w.Host.FlushAsync());
-        Assert.AreEqual(2, engine.Reads);
+        Assert.AreEqual(readsPerBroadcast, engine.Reads);
         w.Host.Update(a.Peer, key);
         w.Host.Update(a.Peer, key);
         await w.Host.FlushAsync();
-        Assert.AreEqual(3, engine.Reads);
+        Assert.AreEqual(readsPerBroadcast + 1, engine.Reads);
         Assert.IsTrue(a.Replica.TryGet(key.Id, out var first) && first.State == 3);
         Assert.IsTrue(b.Replica.TryGet(key.Id, out var second) && second.State == 2);
         w.Host.Observe(key, engine.Door);
         engine.Door.State = 4;
         engine.Door.State = 5;
         await w.Host.FlushAsync();
-        Assert.AreEqual(5, engine.Reads);
+        Assert.AreEqual(2 * readsPerBroadcast + 1, engine.Reads);
         Assert.IsTrue(b.Replica.TryGet(key.Id, out var latest) && latest.State == 5);
         engine.Door.State = 5;
         Assert.AreEqual(0L, await w.Host.FlushAsync());
-        Assert.AreEqual(5, engine.Reads);
+        Assert.AreEqual(2 * readsPerBroadcast + 1, engine.Reads);
     }
 
     [TestMethod, Timeout(15000)]
     public async Task BoundedStagingRefreshBytesPriorityAndPump()
     {
-        await using var w = new World(Manual with { BatchBytes = 130, BytesPerFlush = 130 });
+        await using var w = new World(Manual with { BatchBytes = 64, BytesPerFlush = 64, RecordsPerBatch = 2 });
         await w.Join(new() { StorageReady = false, MaxStagedRecords = 1 });
         var user = w.Users[0];
         for (int i = 1; i <= 4; ++i)
@@ -321,12 +323,12 @@ public sealed class ReplicationTests
             var key = w.Host.Replicate(1, i, i, Visibility.Selective);
             w.Host.Show(user.Peer, key, i);
         }
-        Assert.IsTrue(await w.Host.FlushAsync() is > 0 and <= 130);
+        Assert.IsTrue(await w.Host.FlushAsync() is > 0 and <= 64);
         Assert.IsTrue(user.Replica.RefreshRequired);
         Assert.AreEqual(0, user.Replica.StagedCount);
         Assert.AreEqual(0L, await w.Host.FlushAsync());
         await user.Replica.SetStorageReadyAsync(true);
-        Assert.IsTrue(await w.Host.FlushAsync() is > 0 and <= 130);
+        Assert.IsTrue(await w.Host.FlushAsync() is > 0 and <= 64);
         Assert.AreEqual(2, user.Replica.Count);
         Assert.AreEqual(1, user.Replica.Pump(1));
         Assert.AreEqual(4L, user.Scene.Created.Single());

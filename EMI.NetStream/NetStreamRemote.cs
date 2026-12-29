@@ -94,10 +94,15 @@ public sealed class NetStreamRemote : Stream
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token) =>
         WriteAsync(buffer.AsMemory(offset, count), token).AsTask();
     public override Task FlushAsync(CancellationToken token) => _proxy.Flush(token);
-    public override void Flush() => throw new NotSupportedException("Use FlushAsync");
-    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("Use ReadAsync");
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException("Use WriteAsync");
-    public override void SetLength(long value) => throw new NotSupportedException("Use SetLengthAsync");
+    // Stream-based consumers such as BinaryReader require synchronous methods. Use
+    // the same checked, bounded operations. Never wait here on a thread needed by
+    // the peer's dispatcher (for instance the single pump of a local game).
+    public override void Flush() => FlushAsync(default).GetAwaiter().GetResult();
+    public override int Read(byte[] buffer, int offset, int count) =>
+        ReadAsync(buffer, offset, count, default).GetAwaiter().GetResult();
+    public override void Write(byte[] buffer, int offset, int count) =>
+        WriteAsync(buffer, offset, count, default).GetAwaiter().GetResult();
+    public override void SetLength(long value) => SetLengthAsync(value).GetAwaiter().GetResult();
 
     public async Task CloseAsync(CancellationToken cancellationToken = default)
     {

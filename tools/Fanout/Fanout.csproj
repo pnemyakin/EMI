@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <DefineConstants Condition="'$(MeasureCycles)' == 'true'">$(DefineConstants);MEASURE_CYCLES</DefineConstants>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <EmiRoot Condition="'$(EmiRoot)' == ''">../..</EmiRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(EmiRoot)/EMI/EMI.csproj" />
+    <ProjectReference Include="$(EmiRoot)/EMI.Batching/EMI.Batching.csproj" />
+    <ProjectReference Include="$(EmiRoot)/EMI.NetTCP/EMI.NetTCP.csproj" />
+    <ProjectReference Include="$(EmiRoot)/EMI.NetUDP/EMI.NetUDP.csproj" />
+    <ProjectReference Include="$(EmiRoot)/EMI.Generator/EMI.Generator.csproj"
+        OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <Compile Include="$(EmiRoot)/Shared/WindowsDeadline.cs" Link="WindowsDeadline.cs" />
+    <Compile Include="../../../SmartPackager/SP.Benchmarks/BenchDataClasses.cs" Link="Models.cs" />
+  </ItemGroup>
+</Project>

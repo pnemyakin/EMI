@@ -9,6 +9,12 @@ namespace EMI;
 /// <summary>One counter set per connection, plus a shared set across the server's listeners.</summary>
 internal sealed class LoadBudget(RpcLimits limits)
 {
+    // Bound a pipeline of maximum-size requests without reserving any space
+    // ahead of time. Normal RPC admission remains authoritative for concurrent users.
+    internal int RequestWindow(int maxPacketBytes) => Math.Min(
+        Math.Min(limits.PendingRequests, Math.Min(limits.SendQueue, limits.OrderWindow)),
+        Math.Max(1, (int)Math.Min(int.MaxValue, SendLimit / maxPacketBytes)));
+
     private int _running, _sending;
     private long _outgoingBytes;
     private readonly System.Threading.Lock _gate = new();
@@ -98,9 +104,31 @@ internal sealed class LoadBudget(RpcLimits limits)
         }
     }
 
+    private TaskCompletionSource? _requestSpace;
+
+    // Recheck after a local refusal, so a completion between refusal and
+    // subscription cannot be missed. The next admission still owns the final check.
+    internal Task? RequestSpace(int bytes)
+    {
+        lock (_gate)
+        {
+            if (_sending >= limits.SendQueue || bytes > limits.SendBytes - _outgoingBytes)
+                return (_space ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            if (_requests >= limits.PendingRequests)
+                return (_requestSpace ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            return null;
+        }
+    }
+
     internal void CompletePending(bool forward)
     {
-        lock (_gate) { if (forward) --_forwards; else --_requests; }
+        lock (_gate)
+        {
+            if (forward) { --_forwards; return; }
+            --_requests;
+            _requestSpace?.TrySetResult();
+            _requestSpace = null;
+        }
     }
 
     // Replies have an independent allowance. A saturated outgoing queue must not deadlock a nested call.
@@ -309,7 +337,7 @@ public sealed class RpcInvocation
 #endif
 
     public Client Client { get; }
-    public object Handler => Binding!.Implementation!.Handler;
+    public object Handler { get; internal set; } = null!;
     /// <summary>Generated Latest stubs check this after decoding, immediately before invoking the handler.</summary>
     public bool IsCurrent => !Superseded && Binding!.Active && Client.IsConnect;
     public ForwardingContext Forwarding => new(Origin);
@@ -343,6 +371,7 @@ public sealed class RpcInvocation
         System.Diagnostics.Debug.Assert(Id == 0 && Order == null && Latest == null &&
             _lease == null && Result == null && !Revoked);
         Binding = null;
+        Handler = null!;
         Method = null!;
         _transfer = null;
         Cancellation = default;

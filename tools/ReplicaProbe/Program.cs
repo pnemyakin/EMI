@@ -9,6 +9,16 @@ using SmartPackager.Generated;
 [assembly: PackRoot(typeof(int), "Number")]
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+if (args is ["--fields"])
+{
+    await FieldProbe.Run();
+    return;
+}
+if (args is ["--rtt", ..])
+{
+    await RttProbe.Run(args);
+    return;
+}
 int rounds = args.Length == 0 ? 300 : int.Parse(args[0]);
 ArgumentOutOfRangeException.ThrowIfNegativeOrZero(rounds);
 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
@@ -48,7 +58,7 @@ foreach (int count in new[] { 1000, 100000, 1000, 100000 })
         publisher.Show(second, key);
     }
     await publisher.FlushAsync(token);
-    if (world.Reads != visible * 2 || left.Count != visible || right.Count != visible)
+    if (world.Reads != visible || left.Count != visible || right.Count != visible)
         throw new InvalidDataException("Incorrect snapshot scope");
     async Task<long> Publish(int revision)
     {

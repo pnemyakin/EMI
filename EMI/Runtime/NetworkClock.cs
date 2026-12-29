@@ -35,6 +35,7 @@ public sealed partial class Client
         {
             lock (_clockGate)
             {
+                if (Settings == null) return default;
                 long now = Now;
                 bool sync = Settings.PingMode == PingMode.TimeSync;
                 bool measured = _samples > 0 && Settings.PingMode != PingMode.Off;

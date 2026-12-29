@@ -78,7 +78,7 @@ try
     var rtt = new List<double>();
 #endif
     var timer = Stopwatch.StartNew();
-    var transfer = FileDownloader.Download(client, 0, "payload", destination, _ =>
+    var transfer = FileDownloader.Download(client, RpcAddress.Default, "payload", destination, _ =>
     {
         double now = timer.Elapsed.TotalMilliseconds;
         if (previous == 0) first = now;

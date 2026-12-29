@@ -591,7 +591,7 @@ public interface ISender
     void Read(EMI.NGC.RawBuffer data);
     void Bytes(scoped RpcBytes value);
     [Fast] void Skip(ObservedValue argument);
-    [OnlyServer] void Restricted(ObservedValue argument);
+    [ToServer] void Restricted(ObservedValue argument);
     [Ordered(32)] void Empty();
     [Ordered(32)] void Record(ObservedValue argument);
 }

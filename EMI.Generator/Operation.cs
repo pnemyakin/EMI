@@ -8,7 +8,7 @@ using static SmartPackager.Schema.SchemaModel;
 
 namespace EMI.Generator;
 
-internal sealed class Operation(IMethodSymbol method, int index)
+internal sealed partial class Operation(IMethodSymbol method, int index)
 {
     private const string Raw = "global::EMI.NGC.RawBuffer";
     private const string Block = "global::EMI.OwnedBlock";
@@ -18,6 +18,7 @@ internal sealed class Operation(IMethodSymbol method, int index)
     private string? result;
     private Node? response;
     private string completion = "";
+    private string roleSchema = "";
     private bool fast, urgent;
     private bool treeArgs, treeReply;
     private string argumentsType = "Arguments" + index;
@@ -53,9 +54,11 @@ internal sealed class Operation(IMethodSymbol method, int index)
         urgent = Has("Urgent");
         if (Has("Ordered")) ordered = Convert.ToInt32(Attr("Ordered")!.ConstructorArguments[0].Value);
         if (Has("Latest")) latest = Convert.ToInt32(Attr("Latest")!.ConstructorArguments[0].Value);
-        if (Has("OnlyServer")) direction = "ToServer";
-        if (Has("OnlyClient")) direction = "ToClient";
-        if (Has("OnlyServer") && Has("OnlyClient") || Has("OneWay") && completion != "Send" ||
+        bool toServer = Has("ToServer") || Has("OnlyServer");
+        bool toClient = Has("ToClient") || Has("OnlyClient");
+        if (toServer) direction = "ToServer";
+        if (toClient) direction = "ToClient";
+        if (toServer && toClient || Has("OneWay") && completion != "Send" ||
             ordered >= 0 && (fast || latest >= 0) || (fast || latest >= 0) && completion is "Result" or "Acknowledged")
             error(method, "Invalid direction or delivery. Ordered requires Guaranteed. Replies cannot use Fast, Latest or OneWay");
 
@@ -90,6 +93,21 @@ internal sealed class Operation(IMethodSymbol method, int index)
                     model.Add(p.Type, p.Locations.FirstOrDefault(), method.Name + "." + p.Name)));
             }
         }
+        var roles = new List<string>();
+        var seenRoles = new HashSet<(string, string)>();
+        for (int i = 0; i < args.Count; ++i)
+        {
+            var parameter = args[i].Parameter;
+            var attr = parameter.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "EMI.RpcArgumentAttribute");
+            string type = Cs(parameter.Type);
+            if (attr == null && args.Count(a => Cs(a.Parameter.Type) == type) == 1) continue;
+            string? role = attr == null ? parameter.Name : attr.ConstructorArguments.FirstOrDefault().Value as string;
+            if (string.IsNullOrEmpty(role) || !Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(role!) ||
+                !seenRoles.Add((type, role!)))
+                error(parameter, "Use distinct stable RPC argument identifiers for parameters of the same type");
+            else roles.Add(i.ToString(System.Globalization.CultureInfo.InvariantCulture) + "=" + role);
+        }
+        if (roles.Count != 0) roleSchema = "\n@roles:" + string.Join("|", roles);
         if (args.Sum(a => (long)System.Math.Max(0, a.Wire?.Size ?? 0)) > int.MaxValue - 64)
             error(method, "Fixed RPC payload and header exceed the maximum message size");
         if (args.Any(a => Cs(a.Parameter.Type) == Block) && args.Count != 1)
@@ -113,9 +131,25 @@ internal sealed class Operation(IMethodSymbol method, int index)
     }
 
     private int Fixed => args.All(a => a.Wire?.Size >= 0) ? args.Sum(a => a.Wire!.Size) : -1;
+    internal void Manifest(SchemaManifest manifest, string alias)
+    {
+        string path = "rpc/" + Literal(alias) + "/" + Signature;
+        manifest.Add(path, FormattableString.Invariant(
+            $"{completion} {direction} fast={fast} ordered={ordered} latest={latest} urgent={urgent} size={Fixed} result={result}{roleSchema}"));
+        for (int i = 0; i < args.Count; ++i)
+        {
+            var (parameter, wire) = args[i];
+            string key = path + "/arg" + i;
+            if (wire == null) manifest.Add(key, Cs(parameter.Type) + ":v1");
+            else manifest.Root(key, wire);
+        }
+        if (response != null) manifest.Root(path + "/result", response);
+    }
+
     internal string DescribeMethod()
     {
         var schemas = string.Join(";", args.Select(a => a.Wire == null ? Cs(a.Parameter.Type) + ":v1" : Describe(a.Wire)));
+        schemas += roleSchema;
         string reply = result == null ? "null" : Literal(response == null ? "raw:v1" : Describe(response));
         return $"new MethodDescriptor({Literal(Signature)}, {Literal(schemas)}, {reply}, RpcCompletion.{completion}, " +
                $"RpcDirection.{direction}, {Flag(fast)}, {ordered}, {latest}, {Flag(urgent)}, {Fixed})";
@@ -128,31 +162,43 @@ internal sealed class Operation(IMethodSymbol method, int index)
     internal void EmitProxy(StringBuilder code, bool profiling)
     {
         string type = Cs(method.ReturnType);
-        var names = new Dictionary<IParameterSymbol, string>(SymbolEqualityComparer.Default);
-        var used = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "body", "block", argumentsType, "w", "c", "_endpoint", "recipients", "Wire", "packStarted", "ReadReply" + Id
-        };
-        foreach (var arg in args)
-        {
-            string key = arg.Parameter.Name;
-            while (!used.Add(key)) key += "_";
-            names.Add(arg.Parameter, key);
-        }
-        var parameters = args.Select(a => (a.Parameter.Type.IsRefLikeType ? "scoped " : "") +
-            Cs(a.Parameter.Type) + " @" + names[a.Parameter]).ToList();
-        string token = "cancellationToken";
-        while (args.Any(a => names[a.Parameter] == token)) token += "_";
-        if (!method.ReturnsVoid) parameters.Add("CancellationToken " + token + " = default");
-        code.AppendLine($"public {type} @{method.Name}({string.Join(", ", parameters)}) {{");
         if (method.ReturnsVoid)
         {
-            var values = string.Join(", ", args.Select(a => "@" + names[a.Parameter]));
-            code.AppendLine($"_endpoint.Notify({Id}, new {argumentsType}({values}));");
+            code.AppendLine($"public void @{method.Name}({Parameters()}) {{");
+            code.AppendLine($"this._endpoint.Notify({Id}, new {argumentsType}({Arguments()}));");
             code.AppendLine("}");
             EmitNotificationBody(code);
             return;
         }
+
+        // params must remain last. Offer an additional array + token overload.
+        if (Variadic)
+            code.AppendLine($"public {type} @{method.Name}({Parameters(false)}) => this.@{method.Name}({Arguments("default(global::System.Threading.CancellationToken)")});");
+        code.AppendLine($"public {type} @{method.Name}({Parameters(optional: !Variadic)}) {{");
+        string token = "@" + TokenName;
+        var names = new Dictionary<IParameterSymbol, string>(SymbolEqualityComparer.Default);
+        var locals = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "body", "block", "w", "c", "_endpoint", "recipients", "Wire", "packStarted", "ReadReply" + Id
+        };
+        // Preserve user-visible names even if they happen to shadow generated locals.
+        if (locals.Contains(TokenName) || args.Any(a => locals.Contains(a.Parameter.Name)))
+        {
+            string core = "__Send" + Id;
+            while (method.ContainingType.GetMembers(core).Length != 0) core += "_";
+            code.AppendLine($"return this.{core}({Arguments(token)}); }}");
+            var parameters = new List<string>();
+            foreach (var a in args)
+            {
+                string key = "arg" + names.Count;
+                names.Add(a.Parameter, key);
+                parameters.Add(Parameter(a.Parameter, false, key));
+            }
+            token = "cancellationToken";
+            parameters.Add(Token + " " + token);
+            code.AppendLine($"private {type} {core}({string.Join(", ", parameters)}) {{");
+        }
+        else foreach (var a in args) names.Add(a.Parameter, a.Parameter.Name);
         code.AppendLine($"{token}.ThrowIfCancellationRequested();");
         bool selection = completion == "Send";
         string destination = selection ? "recipients" : "_endpoint";
@@ -250,7 +296,7 @@ internal sealed class Operation(IMethodSymbol method, int index)
             code.AppendLine(read ? "var r = new WireReader(invocation.Body, invocation.Client.MaxCollectionBytes);"
                 : $"var w = new WireWriter({payload});");
             if (args.Any(a => a.Wire?.IsBlock == true))
-                code.AppendLine(read ? "ReadOnlySpan<byte> block;" : "Span<byte> block;");
+                code.AppendLine(read ? "scoped ReadOnlySpan<byte> block;" : "scoped Span<byte> block;");
         }
         for (int i = 0; i < args.Count;)
         {

@@ -9,15 +9,15 @@ namespace Test.SyncInterface;
 [RpcContract]
 public interface IAdmin
 {
-    [OnlyServer] Task Open();
+    [ToServer] Task Open();
 }
 
 [RpcContract]
 public interface IDoorBell
 {
-    [OnlyServer] Task Ring();
-    [OnlyServer] Task<int> Read();
-    [OnlyServer] void Chime();
+    [ToServer] Task Ring();
+    [ToServer] Task<int> Read();
+    [ToServer] void Chime();
 }
 
 [TestClass]

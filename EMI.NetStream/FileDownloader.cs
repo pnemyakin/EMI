@@ -21,7 +21,7 @@ public static class FileDownloader
     }
 
     /// <summary>At most four positional reads in flight. Writes to the destination stay ordered.</summary>
-    public static async Task<bool> Download(Client client, long hostId, string fileName, Stream destination,
+    public static async Task<bool> Download(Client client, RpcAddress hostAddress, string fileName, Stream destination,
         Action<DownloadProgress>? progress = null, int chunkSize = StreamContracts.MaxBlock,
         CancellationToken cancellationToken = default, int window = 2)
     {
@@ -34,7 +34,8 @@ public static class FileDownloader
         cancellationToken.ThrowIfCancellationRequested();
         // Keep the address reply alive even if the caller stops waiting. A remote
         // open might already have succeeded and needs a matching close.
-        var request = IFileSourceRpc.Remote(client, new(hostId)).OpenFile(fileName);
+        ArgumentOutOfRangeException.ThrowIfNegative(hostAddress.Value);
+        var request = IFileSourceRpc.Remote(client, hostAddress).OpenFile(fileName);
         long address;
         try { address = await request.WaitAsync(cancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

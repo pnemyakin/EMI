@@ -342,3 +342,15 @@ healthchecksdb
 #office
 *.dock
 *.vsdx
+
+# Local IDE settings, test reports and .NET diagnostics
+/.vscode/settings.json
+*.trx
+*.snupkg
+*.nettrace
+*.dmp
+
+# Outputs from the replication, migration and transport examples
+/migration-check.csv
+/measure/
+steam_appid.txt

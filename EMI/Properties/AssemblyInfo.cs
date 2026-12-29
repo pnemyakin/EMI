@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 [assembly: InternalsVisibleTo("EMI.Test")]
 [assembly: InternalsVisibleTo("EMI.NetUDP")]
 [assembly: InternalsVisibleTo("EMI.Batching")]
+[assembly: InternalsVisibleTo("EMI.Replication")]
 // Общие сведения об этой сборке предоставляются следующим набором
 // набора атрибутов. Измените значения этих атрибутов для изменения сведений,
 // связанные со сборкой.

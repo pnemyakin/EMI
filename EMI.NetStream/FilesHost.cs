@@ -11,7 +11,8 @@ public sealed class FilesHost : IDisposable, IFileSource
     private readonly TimeSpan _openTimeout;
     private int _resolving;
     private bool _disposed;
-    public long Address => _binding.Address.Value;
+    /// <summary>Send this connection-specific address to the downloader. It changes on rebind.</summary>
+    public RpcAddress Address => _binding.Address;
     public int OpenStreams { get { lock (_open) return _open.Count; } }
 
     /// <param name="openTimeout">Time allowed to claim a returned address with Describe. Defaults to one minute.</param>

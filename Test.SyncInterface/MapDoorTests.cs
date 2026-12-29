@@ -8,10 +8,10 @@ namespace Test.SyncInterface;
 [RpcContract]
 public interface IMapDoor
 {
-    [Latest(1), Fast, OnlyClient] void Open();
-    [Latest(1), OnlyClient] void Close();
-    [Latest(1), OnlyClient] void Break();
-    [Latest(2), OnlyClient] void Lock();
+    [Latest(1), Fast, ToClient] void Open();
+    [Latest(1), ToClient] void Close();
+    [Latest(1), ToClient] void Break();
+    [Latest(2), ToClient] void Lock();
 }
 
 [TestClass]

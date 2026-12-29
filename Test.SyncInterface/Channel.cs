@@ -29,7 +29,8 @@ internal sealed class Link : IMessageLink
         return ValueTask.CompletedTask;
     }
     internal void Deliver(byte[] data) => Peer._receive!(data);
-    public void Dispose() { }
+    internal Action? OnDispose;
+    public void Dispose() => OnDispose?.Invoke();
 }
 
 internal sealed class Loop : IDisposable

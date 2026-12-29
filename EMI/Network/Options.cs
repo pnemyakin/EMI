@@ -80,7 +80,10 @@ public sealed record RpcLimits
 public sealed record ServerOptions
 {
     public int MaxHandshakes { get; init; } = 128;
+    /// <summary>Concurrent handshakes per listener name and source identity.</summary>
     public int MaxPerSource { get; init; } = 16;
+    /// <summary>Handshakes plus live connections from the same source across all listeners.</summary>
+    public int MaxConnectionsPerSource { get; init; } = int.MaxValue;
     public int MaxConnections { get; init; } = 4096;
     public int AcceptCapacity { get; init; } = 512;
     public RpcLimits Limits { get; init; } = new() { BufferedBytes = 1L << 30, QueuedCalls = 32768, QueuedBytes = 512L << 20, RunningCalls = 4096 };

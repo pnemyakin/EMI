@@ -13,6 +13,7 @@ public interface IRelay
     Task Confirm(ForwardingContext context);
     void Publish(int value, ForwardingContext context);
     [Fast, OneWay] Task Push(int value);
+    [Ordered(4), OneWay] Task OrderedEvent(int value);
 }
 
 [TestClass]
@@ -34,6 +35,7 @@ public sealed class ForwardingTests
             return Task.CompletedTask;
         }
         public void Publish(int value, ForwardingContext context) => Posted.Enqueue((context.OriginalSender, value));
+        public Task OrderedEvent(int value) => Push(value);
         public Task Push(int value) { Posted.Enqueue((null, value)); return Task.CompletedTask; }
     }
 
@@ -64,6 +66,66 @@ public sealed class ForwardingTests
             await Task.WhenAll(Users.Select(u => u.CloseAsync()));
             await Host.DisposeAsync();
         }
+    }
+
+    [TestMethod, Timeout(15000)]
+    public async Task ForwardingNotifiesEveryDistinctLiveDestinationExceptSender()
+    {
+        await using var room = new Room();
+        foreach (var name in new[] { "sender", "gone", "viewer" }) await room.Join(name);
+        var sink = new Destination();
+        using var bind = IRelayRpc.Bind(room.Users[2], sink);
+        var stale = room.Peers[1];
+        await stale.CloseAsync();
+        var sender = room.Peers[0];
+        var targets = room.Host.Clients.Append(stale).Append(room.Peers[2]).Select(p => new ForwardTarget(p)).ToArray();
+        using var route = sender.Forward(IRelayRpc.Description(), (_, _, _) => targets);
+        IRelayRpc.Remote(room.Users[0]).Publish(42);
+        await Until(() => sink.Posted.Count == 1 && sender.Load.Running == 0);
+        Assert.AreEqual((sender.Id, 42), sink.Posted.Single());
+        Assert.IsTrue(room.Links[0].Peer.Sent.IsEmpty);
+        Assert.IsTrue(sender.IsConnect);
+    }
+
+    [TestMethod, Timeout(15000)]
+    public async Task FullForwardingQueueOnlyClosesTheAffectedGuaranteedDestination()
+    {
+        await using var room = new Room(Quiet with { Limits = new() { SendQueue = 1 } });
+        foreach (var name in new[] { "source", "slow", "ready" }) await room.Join(name);
+        var slow = room.Peers[1];
+        var other = room.Peers[2];
+        var sink = new Destination();
+        using var receiving = IRelayRpc.Bind(room.Users[2], sink);
+        using var handling = IRelayRpc.Bind(room.Users[1], new Destination());
+        using var route = room.Peers[0].Forward(IRelayRpc.Description(), (_, _, _) => [new(slow), new(other)]);
+        var warnings = new ConcurrentQueue<RpcWarning>();
+        room.Host.Warning += warnings.Enqueue;
+        var wire = room.Links[1].Peer;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        wire.SendHook = async (data, _, token) =>
+        {
+            if (entered.TrySetResult()) await release.Task.WaitAsync(token);
+            wire.Deliver(data.ToArray());
+        };
+        try
+        {
+            var proxy = IRelayRpc.Remote(room.Users[0]);
+            await proxy.OrderedEvent(10);
+            await entered.Task;
+            await Until(() => sink.Posted.Count == 1 && other.Load.Sending == 0);
+            await proxy.Push(20);
+            await Until(() => sink.Posted.Count == 2 && other.Load.Sending == 0 && slow.Load.FastSkipped > 0);
+            Assert.IsTrue(slow.IsConnect);
+            await proxy.OrderedEvent(11);
+            await Until(() => sink.Posted.Count == 3 && !slow.IsConnect && !warnings.IsEmpty);
+            Assert.AreEqual(DisconnectCode.GuaranteeLost, slow.DisconnectReason!.Code);
+            Assert.IsTrue(warnings.Any(w => w.Recipient == slow.Id &&
+                w.Exception is RpcException { Code: RpcError.RpcBusy }));
+            CollectionAssert.AreEqual(new[] { 10, 20, 11 }, sink.Posted.Select(p => p.Value).ToArray());
+            Assert.IsTrue(room.Peers[0].IsConnect && other.IsConnect);
+        }
+        finally { release.TrySetResult(); wire.SendHook = null; }
     }
 
     [TestMethod, Timeout(15000)]
